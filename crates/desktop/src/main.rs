@@ -96,9 +96,10 @@ fn is_admin() -> bool {
         // SAFETY: no arguments.
         unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
     {
-        true
+        // SAFETY: no arguments, cannot fail.
+        unsafe { libc::geteuid() == 0 }
     }
 }
 
@@ -458,7 +459,12 @@ impl App {
             return;
         };
         if settings.mode == Mode::Tun && !is_admin() {
-            self.set_state(VState::Failed(self.tr("Whole-computer mode needs administrator rights: start Kelp as administrator, or switch to System proxy in Settings.", "Режиму «весь компьютер» нужны права администратора: запустите Kelp от имени администратора или переключите режим на «Системный прокси» в настройках.").into()));
+            let msg = if cfg!(windows) {
+                self.tr("Whole-computer mode needs administrator rights: start Kelp as administrator, or switch to System proxy in Settings.", "Режиму «весь компьютер» нужны права администратора: запустите Kelp от имени администратора или переключите режим на «Системный прокси» в настройках.")
+            } else {
+                self.tr("Whole-computer mode needs root: start Kelp with sudo, or switch to System proxy in Settings.", "Режиму «весь компьютер» нужны права root: запустите Kelp через sudo или переключите режим на «Системный прокси» в настройках.")
+            };
+            self.set_state(VState::Failed(msg.into()));
             return;
         }
         let rt = match tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("kelp-session").enable_all().build() {
@@ -550,7 +556,12 @@ impl App {
                 if !g.as_ref().is_some_and(|x| x.id == id) {
                     return Ok(());
                 }
-                sysproxy::enable(s.port).map_err(|e| e.to_string())?;
+                match sysproxy::enable(s.port) {
+                    Ok(()) => {}
+                    // macOS and Linux desktops differ: the local proxy keeps working, set it by hand
+                    Err(e) if !cfg!(windows) => log::warn!("system proxy not set ({e}): use SOCKS5/HTTP 127.0.0.1:{} by hand", s.port),
+                    Err(e) => return Err(e.to_string()),
+                }
             }
             stats::stage(stats::UP_STAGE);
             self.set_state(VState::On(Instant::now()));
@@ -877,7 +888,7 @@ fn open_url(url: &str) {
 
 #[cfg(not(windows))]
 fn open_url(url: &str) {
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
 }
 
 #[cfg(windows)]
@@ -907,8 +918,20 @@ fn copy_to_clipboard(text: &str) {
     }
 }
 
+/// Kept for the whole run: on Linux the text lives only as long as its owner.
 #[cfg(not(windows))]
-fn copy_to_clipboard(_: &str) {}
+static CLIPBOARD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
+
+#[cfg(not(windows))]
+fn copy_to_clipboard(text: &str) {
+    let mut g = CLIPBOARD.lock().unwrap();
+    if g.is_none() {
+        *g = arboard::Clipboard::new().ok();
+    }
+    if let Some(c) = g.as_mut() {
+        let _ = c.set_text(text.to_string());
+    }
+}
 
 fn main() -> Result<(), slint::PlatformError> {
     // A previous crash may have left the system proxy pointing at us.
@@ -918,13 +941,15 @@ fn main() -> Result<(), slint::PlatformError> {
     if ru {
         let _ = slint::select_bundled_translation("ru");
     }
-    // Russian IP list next to the state file (shipped beside the exe).
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("rules"))) {
+    // Russian IP list next to the state file (shipped beside the program, or in the macOS bundle's Resources).
+    if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
         let dst = state::dir().join("rules");
         let _ = std::fs::create_dir_all(&dst);
-        if let Ok(rd) = std::fs::read_dir(&dir) {
-            for f in rd.flatten() {
-                let _ = std::fs::copy(f.path(), dst.join(f.file_name()));
+        for dir in [exe_dir.join("rules"), exe_dir.join("..").join("Resources").join("rules")] {
+            if let Ok(rd) = std::fs::read_dir(&dir) {
+                for f in rd.flatten() {
+                    let _ = std::fs::copy(f.path(), dst.join(f.file_name()));
+                }
             }
         }
     }

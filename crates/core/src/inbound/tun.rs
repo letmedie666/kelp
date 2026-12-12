@@ -48,7 +48,11 @@ fn open_device(ib: &InboundConfig) -> io::Result<tun_rs::AsyncDevice> {
     {
     let mtu = if ib.mtu == 0 { 1500 } else { ib.mtu };
     let mut b = tun_rs::DeviceBuilder::new().mtu(mtu);
-    b = b.name(if ib.name.is_empty() { "kelp".to_string() } else { ib.name.clone() });
+    // macOS names its tunnels utunN itself; elsewhere ours is called "kelp"
+    #[cfg(not(target_os = "macos"))]
+    {
+        b = b.name(if ib.name.is_empty() { "kelp".to_string() } else { ib.name.clone() });
+    }
     #[cfg(windows)]
     {
         // wintun.dll next to the executable

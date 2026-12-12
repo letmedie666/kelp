@@ -132,7 +132,21 @@ pub fn default_interface() -> io::Result<(u32, String)> {
         }
         Err(io::Error::other("no default route"))
     }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    #[cfg(target_os = "macos")]
+    {
+        // "route -n get default" prints "interface: en0"
+        let out = std::process::Command::new("route").args(["-n", "get", "default"]).output()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let name = text.lines().find_map(|l| l.trim().strip_prefix("interface:")).map(|n| n.trim().to_string()).ok_or_else(|| io::Error::other("no default route"))?;
+        let c = std::ffi::CString::new(name.clone()).map_err(io::Error::other)?;
+        // SAFETY: a NUL-terminated interface name.
+        let idx = unsafe { libc::if_nametoindex(c.as_ptr()) };
+        if idx == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((idx, name))
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
     {
         Err(io::Error::new(io::ErrorKind::Unsupported, "auto_route not supported on this OS yet"))
     }
@@ -201,7 +215,24 @@ pub fn setup_routes(tun_index: u32, tun_name: &str, dns: &str, v6: bool) -> io::
             }
         }
     }
-    #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
+    #[cfg(target_os = "macos")]
+    {
+        // Two halves of the address space beat the default route without touching it; DNS to any
+        // resolver then goes through the tunnel and is answered there.
+        let _ = (tun_index, dns);
+        for p in ["0.0.0.0/1", "128.0.0.0/1"] {
+            run("route", &["-q", "-n", "add", "-inet", p, "-interface", tun_name])?;
+            g.undo.push(("route".into(), vec!["-q".into(), "-n".into(), "delete".into(), "-inet".into(), p.into(), "-interface".into(), tun_name.into()]));
+        }
+        if v6 {
+            for p in ["::/1", "8000::/1"] {
+                if run("route", &["-q", "-n", "add", "-inet6", p, "-interface", tun_name]).is_ok() {
+                    g.undo.push(("route".into(), vec!["-q".into(), "-n".into(), "delete".into(), "-inet6".into(), p.into(), "-interface".into(), tun_name.into()]));
+                }
+            }
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "android", target_os = "macos")))]
     {
         let _ = (tun_index, tun_name, dns, v6);
         return Err(io::Error::new(io::ErrorKind::Unsupported, "auto_route not supported on this OS yet"));

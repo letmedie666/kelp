@@ -130,9 +130,17 @@ pub struct Server {
     pub protocol: String,
 }
 
+/// Where Kelp keeps its files: %APPDATA%\\Kelp, ~/Library/Application Support/Kelp, ~/.config/kelp.
 pub fn dir() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    let d = base.join("Kelp");
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    let (base, name) = if cfg!(windows) {
+        (std::env::var_os("APPDATA").map(PathBuf::from), "Kelp")
+    } else if cfg!(target_os = "macos") {
+        (home().map(|h| h.join("Library").join("Application Support")), "Kelp")
+    } else {
+        (std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home().map(|h| h.join(".config"))), "kelp")
+    };
+    let d = base.unwrap_or_else(|| PathBuf::from(".")).join(name);
     let _ = std::fs::create_dir_all(&d);
     d
 }

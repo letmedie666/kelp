@@ -1,0 +1,119 @@
+# Kelp for Linux and macOS, built in the cloud (no Mac needed).
+# A pushed tag v* builds and attaches the files to that release; "Run workflow" builds and
+# optionally attaches them to the release you name.
+name: desktop
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release tag to attach the files to (empty: only build artifacts)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libx11-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev
+      - name: Core tests
+        run: cargo test -q -p kelp-core
+      - name: Build
+        run: cargo build --release -p kelp-desktop
+      - name: Screens (drawn without a window, for a look)
+        run: cargo run --release -p kelp-desktop --example shots --features shots -- shots-linux ru
+      - name: Package
+        run: |
+          V=$(grep -m1 '^version' crates/desktop/Cargo.toml | cut -d'"' -f2)
+          D=Kelp-$V-linux-x64
+          mkdir -p $D/rules
+          cp target/release/Kelp $D/kelp
+          cp apps/android/app/src/main/assets/rules/geoip-ru.txt $D/rules/
+          cp crates/desktop/ui/icon.png $D/kelp.png
+          printf '[Desktop Entry]\nType=Application\nName=Kelp\nComment=VPN client\nExec=kelp\nIcon=kelp\nCategories=Network;\n' > $D/kelp.desktop
+          tar -czf $D.tar.gz $D
+          echo "PKG=$D.tar.gz" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kelp-linux
+          path: |
+            ${{ env.PKG }}
+            shots-linux
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.release || github.ref_name }}" "$PKG" --clobber
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Core tests
+        run: cargo test -q -p kelp-core
+      - name: Build (Apple silicon and Intel)
+        run: |
+          cargo build --release -p kelp-desktop --target aarch64-apple-darwin
+          cargo build --release -p kelp-desktop --target x86_64-apple-darwin
+      - name: Screens (drawn without a window, for a look)
+        run: cargo run --release -p kelp-desktop --example shots --features shots --target aarch64-apple-darwin -- shots-macos ru
+      - name: App bundle
+        run: |
+          V=$(grep -m1 '^version' crates/desktop/Cargo.toml | cut -d'"' -f2)
+          A=Kelp.app
+          mkdir -p $A/Contents/MacOS $A/Contents/Resources/rules
+          lipo -create target/aarch64-apple-darwin/release/Kelp target/x86_64-apple-darwin/release/Kelp -output $A/Contents/MacOS/Kelp
+          cp apps/android/app/src/main/assets/rules/geoip-ru.txt $A/Contents/Resources/rules/
+          mkdir kelp.iconset
+          for s in 16 32 128 256 512; do
+            sips -z $s $s assets/kelp-icon-1024.png --out kelp.iconset/icon_${s}x${s}.png >/dev/null
+            sips -z $((s*2)) $((s*2)) assets/kelp-icon-1024.png --out kelp.iconset/icon_${s}x${s}@2x.png >/dev/null
+          done
+          iconutil -c icns kelp.iconset -o $A/Contents/Resources/kelp.icns
+          cat > $A/Contents/Info.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Kelp</string>
+            <key>CFBundleDisplayName</key><string>Kelp</string>
+            <key>CFBundleIdentifier</key><string>app.kelp.desktop</string>
+            <key>CFBundleExecutable</key><string>Kelp</string>
+            <key>CFBundleIconFile</key><string>kelp</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$V</string>
+            <key>CFBundleVersion</key><string>$V</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          # ad-hoc signature: without any, Apple silicon refuses to start the program at all
+          codesign --force --deep -s - $A
+          ditto -c -k --keepParent $A Kelp-$V-macos.zip
+          echo "PKG=Kelp-$V-macos.zip" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kelp-macos
+          path: |
+            ${{ env.PKG }}
+            shots-macos
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ inputs.release || github.ref_name }}" "$PKG" --clobber

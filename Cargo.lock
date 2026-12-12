@@ -2816,6 +2816,7 @@ dependencies = [
  "h2",
  "hmac",
  "http",
+ "libc",
  "log",
  "md-5",
  "ml-kem",
@@ -2842,7 +2843,9 @@ dependencies = [
 name = "kelp-desktop"
 version = "0.2.0"
 dependencies = [
+ "arboard",
  "kelp-core",
+ "libc",
  "log",
  "png",
  "serde",
