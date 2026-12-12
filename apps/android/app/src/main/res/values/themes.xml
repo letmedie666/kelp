@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Kelp" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/deep</item>
+        <item name="android:statusBarColor">@color/deep</item>
+        <item name="android:navigationBarColor">@color/deep</item>
+    </style>
+    <color name="deep">#0D1F1B</color>
+</resources>

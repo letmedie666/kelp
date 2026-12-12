@@ -1,0 +1,245 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ru\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgctxt "AppWindow"
+msgid "Add"
+msgstr "Добавить"
+
+msgctxt "AppWindow"
+msgid "Add a server"
+msgstr "Добавить сервер"
+
+msgctxt "AppWindow"
+msgid "Add profile"
+msgstr "Добавить профиль"
+
+msgctxt "AppWindow"
+msgid "All traffic; needs administrator rights"
+msgstr "Весь трафик, нужны права администратора"
+
+msgctxt "AppWindow"
+msgid "Auto-update"
+msgstr "Автообновление"
+
+msgctxt "AppWindow"
+msgid "Browsers and most apps"
+msgstr "Браузеры и большинство программ"
+
+msgctxt "AppWindow"
+msgid "Click again to delete"
+msgstr "Нажмите ещё раз, чтобы удалить"
+
+msgctxt "AppWindow"
+msgid "Click to connect"
+msgstr "Нажмите, чтобы подключиться"
+
+msgctxt "AppWindow"
+msgid "Copy log"
+msgstr "Скопировать журнал"
+
+msgctxt "AppWindow"
+msgid "Delete profile"
+msgstr "Удалить профиль"
+
+msgctxt "AppWindow"
+msgid "For example, Home or Work"
+msgstr "Например, Дом или Работа"
+
+msgctxt "AppWindow"
+msgid "Help"
+msgstr "Помощь"
+
+msgctxt "AppWindow"
+msgid "Home"
+msgstr "Главная"
+
+msgctxt "AppWindow"
+msgid "Kelp updates subscription links on its own. Configs can be pasted as a list, one per line."
+msgstr "Ссылку на подписку Kelp будет обновлять сам. Конфиги можно вставить списком, по одному на строку."
+
+msgctxt "AppWindow"
+msgid "Loading…"
+msgstr "Загружаю…"
+
+msgctxt "AppWindow"
+msgid "Log"
+msgstr "Журнал"
+
+msgctxt "AppWindow"
+msgid "Name"
+msgstr "Название"
+
+msgctxt "AppWindow"
+msgid "Network"
+msgstr "Сеть"
+
+msgctxt "AppWindow"
+msgid "New profile"
+msgstr "Новый профиль"
+
+msgctxt "AppWindow"
+msgid "No profiles yet"
+msgstr "Профилей пока нет"
+
+msgctxt "AppWindow"
+msgid "Not connected"
+msgstr "Не подключено"
+
+msgctxt "AppWindow"
+msgid "Nothing yet. Entries appear after you connect."
+msgstr "Пока пусто. Записи появятся после подключения."
+
+msgctxt "AppWindow"
+msgid "Paste a subscription link"
+msgstr "Вставьте ссылку на подписку"
+
+msgctxt "AppWindow"
+msgid "Profile"
+msgstr "Профиль"
+
+msgctxt "AppWindow"
+msgid "Profiles"
+msgstr "Профили"
+
+msgctxt "AppWindow"
+msgid "Routing"
+msgstr "Маршрутизация"
+
+msgctxt "AppWindow"
+msgid "Russian sites and IPs without the VPN"
+msgstr "Российские сайты и IP без VPN"
+
+msgctxt "AppWindow"
+msgid "Russian sites direct"
+msgstr "Рунет напрямую"
+
+msgctxt "AppWindow"
+msgid "Russian sites open without the VPN"
+msgstr "Российские сайты открываются без VPN"
+
+msgctxt "AppWindow"
+msgid "Save"
+msgstr "Сохранить"
+
+msgctxt "AppWindow"
+msgid "Settings"
+msgstr "Настройки"
+
+msgctxt "AppWindow"
+msgid "Subscription link or configs"
+msgstr "Ссылка на подписку или конфиги"
+
+msgctxt "AppWindow"
+msgid "Subscriptions"
+msgstr "Подписки"
+
+msgctxt "AppWindow"
+msgid "Subscriptions refresh every 10 minutes"
+msgstr "Подписки обновляются каждые 10 минут"
+
+msgctxt "AppWindow"
+msgid "System proxy"
+msgstr "Системный прокси"
+
+msgctxt "AppWindow"
+msgid "This profile has no servers Kelp can open."
+msgstr "В профиле нет серверов, которые Kelp умеет открывать."
+
+msgctxt "AppWindow"
+msgid "What happens with the connection"
+msgstr "Что происходит с подключением"
+
+msgctxt "AppWindow"
+msgid "Whole computer (TUN)"
+msgstr "Весь компьютер (TUN)"
+
+msgctxt "AppWindow"
+msgid "Buy or renew a subscription"
+msgstr "Купить или продлить подписку"
+
+msgctxt "AppWindow"
+msgid "Telegram channel"
+msgstr "Канал в Telegram"
+
+msgctxt "AppWindow"
+msgid "Our VPN"
+msgstr "Наш VPN"
+
+msgctxt "AppWindow"
+msgid "Accent color"
+msgstr "Цвет акцента"
+
+msgctxt "AppWindow"
+msgid "Appearance"
+msgstr "Оформление"
+
+msgctxt "AppWindow"
+msgid "BOURBON VPN, no sign-up"
+msgstr "BOURBON VPN, без регистрации"
+
+msgctxt "AppWindow"
+msgid "Custom DNS server"
+msgstr "Свой DNS-сервер"
+
+msgctxt "AppWindow"
+msgid "Enter an IP address, for example 76.76.2.0"
+msgstr "Введите IP-адрес, например 76.76.2.0"
+
+msgctxt "AppWindow"
+msgid "For example, 76.76.2.0"
+msgstr "Например, 76.76.2.0"
+
+msgctxt "AppWindow"
+msgid "Get 10 GB a month for free"
+msgstr "Получить 10 ГБ в месяц бесплатно"
+
+msgctxt "AppWindow"
+msgid "Getting your free 10 GB…"
+msgstr "Получаю бесплатные 10 ГБ…"
+
+msgctxt "AppWindow"
+msgid "In use"
+msgstr "Используется"
+
+msgctxt "AppWindow"
+msgid "Kelp, green"
+msgstr "Kelp, зелёная"
+
+msgctxt "AppWindow"
+msgid "Left"
+msgstr "Осталось"
+
+msgctxt "AppWindow"
+msgid "On the paid plan"
+msgstr "На платной подписке"
+
+msgctxt "AppWindow"
+msgid "Plan"
+msgstr "Тариф"
+
+msgctxt "AppWindow"
+msgid "Remove the limit"
+msgstr "Убрать лимит"
+
+msgctxt "AppWindow"
+msgid "Rust, orange"
+msgstr "Rust, оранжевая"
+
+msgctxt "AppWindow"
+msgid "Take the free plan, or add a subscription from any provider."
+msgstr "Возьмите бесплатный тариф или добавьте подписку любого провайдера."
+
+msgctxt "AppWindow"
+msgid "Theme"
+msgstr "Тема"
+
+msgctxt "AppWindow"
+msgid "Use custom"
+msgstr "Использовать свой"
+
+msgctxt "AppWindow"
+msgid "Which DNS resolves sites that go through the VPN."
+msgstr "Через какой DNS узнавать адреса сайтов, которые идут через VPN."

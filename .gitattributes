@@ -1,0 +1,7 @@
+*.sh text eol=lf
+apps/android/gradlew text eol=lf
+*.png binary
+*.ttf binary
+*.aar binary
+*.jar binary
+*.ico binary

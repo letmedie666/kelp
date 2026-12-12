@@ -1,0 +1,1 @@
+-keep class app.kelp.client.Core { native <methods>; }

@@ -1,0 +1,14 @@
+[package]
+name = "kelp-android"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "kelpcore"
+crate-type = ["cdylib"]
+
+[dependencies]
+kelp-core = { path = "../core" }
+jni = { version = "0.21", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt", "sync"] }
+log = "0.4"

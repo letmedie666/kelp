@@ -1,0 +1,37 @@
+[package]
+name = "kelp-desktop"
+version = "0.1.0"
+edition.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "Kelp"
+path = "src/main.rs"
+
+[features]
+# Screenshot tool only (examples/shots.rs): draws the UI to PNGs without a window.
+shots = ["slint/renderer-software"]
+
+[[example]]
+name = "shots"
+required-features = ["shots"]
+
+[dependencies]
+kelp-core = { path = "../core" }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "accessibility"] }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+log = "0.4"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinInet", "Win32_Globalization", "Win32_UI_Shell", "Win32_Foundation", "Win32_System_DataExchange", "Win32_System_Memory"] }
+
+[dev-dependencies]
+png = "0.18"
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
