@@ -4,6 +4,14 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 
+// Release key (apps/android/keystore.properties + kelp-release.jks, both outside git).
+// Used when the build is asked for it: gradlew bundleRelease -PkelpKey=release (Google Play).
+// Without that flag release builds keep the old debug signature, so installed APKs still update.
+def keyProps = new Properties()
+def keyFile = rootProject.file('keystore.properties')
+if (keyFile.exists()) keyFile.withInputStream { keyProps.load(it) }
+def useReleaseKey = keyFile.exists() && project.findProperty('kelpKey') == 'release'
+
 android {
     namespace 'app.kelp.client'
     compileSdk 36
@@ -16,12 +24,23 @@ android {
         versionName '0.6.9'
     }
 
+    signingConfigs {
+        release {
+            if (keyFile.exists()) {
+                storeFile file(keyProps['storeFile'])
+                storePassword keyProps['storePassword']
+                keyAlias keyProps['keyAlias']
+                keyPassword keyProps['keyPassword']
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            signingConfig useReleaseKey ? signingConfigs.release : signingConfigs.debug
         }
     }
 
