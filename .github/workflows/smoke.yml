@@ -1,0 +1,82 @@
+# Live check of the published Linux and macOS files: the real app starts with a test profile,
+# connects to a throwaway Shadowsocks 2022 server on the runner, and a page is fetched through
+# Kelp's local proxy. No real servers or keys are involved. A screenshot of the window is kept.
+name: smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release tag whose files are checked"
+        required: true
+        default: "v0.6.9"
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            pkg: "Kelp-*-linux-x64.tar.gz"
+            sb: "sing-box-*-linux-amd64.tar.gz"
+          - os: macos-latest
+            pkg: "Kelp-*-macos.zip"
+            sb: "sing-box-*-darwin-arm64.tar.gz"
+    runs-on: ${{ matrix.os }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Kelp from the release, sing-box as the test server
+        run: |
+          gh release download "${{ inputs.release }}" --repo "${{ github.repository }}" --pattern '${{ matrix.pkg }}'
+          gh release download --repo SagerNet/sing-box --pattern '${{ matrix.sb }}'
+          tar -xzf sing-box-*.tar.gz && mv sing-box-*/sing-box ./sb
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            tar -xzf Kelp-*-linux-x64.tar.gz && echo "KELP=$(ls -d $PWD/Kelp-*-linux-x64)/kelp" >> $GITHUB_ENV
+            sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick libxkbcommon-x11-0 libxcb-cursor0 libfontconfig1 libegl1 libgl1 libgl1-mesa-dri >/dev/null
+          else
+            ditto -x -k Kelp-*-macos.zip . && echo "KELP=$PWD/Kelp.app/Contents/MacOS/Kelp" >> $GITHUB_ENV
+          fi
+      - name: Test server and a profile that points at it
+        run: |
+          KEY=$(openssl rand -base64 16)
+          printf '{"inbounds":[{"type":"shadowsocks","listen":"127.0.0.1","listen_port":8388,"method":"2022-blake3-aes-128-gcm","password":"%s"}],"outbounds":[{"type":"direct"}]}' "$KEY" > sb.json
+          nohup ./sb run -c sb.json > sb.log 2>&1 &
+          ENC=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$KEY")
+          LINK="ss://2022-blake3-aes-128-gcm:$ENC@127.0.0.1:8388#CI-test"
+          if [ "$RUNNER_OS" = "Linux" ]; then D="$PWD/cfg/kelp"; echo "XDG_CONFIG_HOME=$PWD/cfg" >> $GITHUB_ENV; else D="$HOME/Library/Application Support/Kelp"; fi
+          mkdir -p "$D"
+          # profiles present and free_taken: the app never asks the real server for a free plan here
+          printf '{"profiles":[{"id":"ci","name":"CI","url":"","links":["%s"],"updated":0}],"pick":{"profile":"ci","name":"","index":0},"settings":{"ru_direct":false,"dns":"1.1.1.1","auto_update":false,"mode":"Proxy","port":2080,"theme":"kelp","accent":0},"free_taken":true}' "$LINK" > "$D/state.json"
+      - name: Start Kelp, connect, fetch a page through it
+        run: |
+          export KELP_AUTOCONNECT=1 KELP_NO_SYSPROXY=1
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            Xvfb :99 -screen 0 1280x900x24 >/dev/null 2>&1 &
+            export DISPLAY=:99
+            sleep 2
+          fi
+          "$KELP" > kelp.log 2>&1 &
+          echo $! > kelp.pid
+          code=000
+          for i in $(seq 1 40); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x socks5h://127.0.0.1:2080 https://www.gstatic.com/generate_204 || true)
+            [ "$code" = "204" ] && break
+            sleep 1
+          done
+          echo "through Kelp (SOCKS5): HTTP $code"
+          http=$(curl -s -o /dev/null -w '%{http_code}' --max-time 8 -x http://127.0.0.1:2080 https://www.gstatic.com/generate_204 || true)
+          echo "through Kelp (HTTP proxy): HTTP $http"
+          sleep 2
+          if [ "$RUNNER_OS" = "Linux" ]; then import -display :99 -window root kelp-window.png; else screencapture -x kelp-window.png; fi
+          kill "$(cat kelp.pid)" || true
+          [ "$code" = "204" ] && [ "$http" = "204" ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.os }}
+          path: |
+            kelp-window.png
+            kelp.log
+            sb.log
