@@ -4,16 +4,12 @@
 Лёгкий, без рекламы и регистрации, российские сайты можно пускать напрямую.
 
 <p>
-  <img src="docs/screens/android-home.png" width="200" alt="Главный экран">
-  <img src="docs/screens/android-profiles.png" width="200" alt="Профили и серверы">
-  <img src="docs/screens/android-plan.png" width="200" alt="Тариф подписки">
-  <img src="docs/screens/android-settings.png" width="200" alt="Настройки">
-</p>
-<p>
-  <img src="docs/screens/windows-home.png" width="260" alt="Kelp для Windows">
+  <img src="docs/screens/home.png" width="240" alt="Подключено">
+  <img src="docs/screens/servers.png" width="240" alt="Серверы и бесплатный тариф">
+  <img src="docs/screens/settings.png" width="240" alt="Настройки">
 </p>
 
-Скриншоты: тема Rust. Есть и зелёная тема Kelp, цвет акцента выбирается в настройках.
+Две темы: зелёная Kelp и оранжевая Rust, цвет акцента выбирается в настройках.
 
 ## Что умеет
 

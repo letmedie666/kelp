@@ -67,7 +67,7 @@ fn main() {
     ui.set_port_text("SOCKS5/HTTP 127.0.0.1:2080".into());
     ui.set_accents(model([0xA3C46Cu32, 0xF74C00, 0x5AA9E6, 0xA78BFA, 0xF472B6, 0xF5B83D].iter().map(|c| slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, *c as u8)).collect()));
     ui.set_accent_selected(0);
-    ui.set_server_name("🇳🇱 BOURBON-GRPC".into());
+    ui.set_server_name("BOURBON-GRPC".into());
     ui.set_server_info("VLESS gRPC Reality, BOURBON VPN FREE".into());
 
     // Home
@@ -114,11 +114,11 @@ fn main() {
         problem: "".into(),
         expanded: true,
         servers: model(vec![
-            server("🇳🇱 BOURBON-GRPC", "VLESS gRPC Reality", true, 0, "48 мс", 1),
-            server("🇳🇱 BOURBON-UDP", "Hysteria 2", false, 1, "…", 0),
-            server("🇳🇱 BOURBON-REALITY", "VLESS Reality", false, 2, &t("No answer", "Нет ответа"), 3),
+            server("BOURBON-GRPC", "VLESS gRPC Reality", true, 0, "48 мс", 1),
+            server("BOURBON-UDP", "Hysteria 2", false, 1, "…", 0),
+            server("BOURBON-REALITY", "VLESS Reality", false, 2, &t("No answer", "Нет ответа"), 3),
         ]),
-        locked: model(vec![LockedItem { name: "🇳🇱 BOURBON-XHTTP".into(), protocol: "VLESS XHTTP".into() }]),
+        locked: model(vec![LockedItem { name: "BOURBON-XHTTP".into(), protocol: "VLESS XHTTP".into() }]),
         buy: "https://t.me/bourbonvpnbot?start=app_x".into(),
     };
     let own = ProfileItem {
@@ -203,7 +203,7 @@ fn main() {
     ui.set_accent_selected(1);
     save(&window, &dir, &format!("{lang}_settings_rust"));
     ui.set_tab(0);
-    ui.set_server_name("🇳🇱 BOURBON-GRPC".into());
+    ui.set_server_name("BOURBON-GRPC".into());
     ui.set_vpn_state(2);
     ui.set_fill(1.0);
     ui.set_status_title(t("Connected", "Подключено"));

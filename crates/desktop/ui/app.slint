@@ -672,8 +672,8 @@ export component AppWindow inherits Window {
                     vertical-stretch: 1;
                     log-scroll := ScrollView {
                         x: 12px; y: 12px; width: parent.width - 24px; height: parent.height - 24px;
-                        viewport-width: self.visible-width;
-                        viewport-height: max(self.visible-height, log-body.preferred-height);
+                        content-width: self.visible-width;
+                        content-height: max(self.visible-height, log-body.preferred-height);
                         log-body := Text {
                             x: 0; y: 0;
                             width: log-scroll.visible-width;

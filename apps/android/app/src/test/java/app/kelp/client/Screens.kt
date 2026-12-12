@@ -25,16 +25,17 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w393dp-h851dp-xxhdpi")
 open class Screens {
+    private val now get() = org.robolectric.shadows.ShadowSystem.currentTimeMillis()
     private val links = listOf(
-        "vless://a@1.2.3.4:443?type=grpc&security=reality#%F0%9F%87%B3%F0%9F%87%B1%20BOURBON-GRPC",
-        "hysteria2://a@1.2.3.4:443#%F0%9F%87%B3%F0%9F%87%B1%20BOURBON-UDP",
-        "vless://a@1.2.3.4:443?type=tcp&security=reality#%F0%9F%87%B3%F0%9F%87%B1%20BOURBON-REALITY",
+        "vless://a@1.2.3.4:443?type=grpc&security=reality#BOURBON-GRPC",
+        "hysteria2://a@1.2.3.4:443#BOURBON-UDP",
+        "vless://a@1.2.3.4:443?type=tcp&security=reality#BOURBON-REALITY",
         "olcrtc://salutejazz?datachannel@room#" + "0".repeat(64) + "\$BOURBON-RTC",
     )
     private val free = Profile(
-        "p1", "BOURBON VPN FREE", "https://cdn.example/sub/x", links, System.currentTimeMillis() - 4 * 60_000,
+        "p1", "BOURBON VPN FREE", "https://cdn.example/sub/x", links, now - 4 * 60_000,
         SubInfo(used = 3_600_000_000, total = 10_737_418_240, expire = System.currentTimeMillis() / 1000 + 19 * 86_400,
-            locked = listOf(Locked("\uD83C\uDDF3\uD83C\uDDF1 BOURBON-XHTTP", "VLESS XHTTP")), buy = "https://t.me/bourbonvpnbot?start=app_x"),
+            locked = listOf(Locked("BOURBON-XHTTP", "VLESS XHTTP")), buy = "https://t.me/bourbonvpnbot?start=app_x"),
     )
     private val other = Profile("p2", "Работа", "", listOf("trojan://a@5.6.7.8:443#Frankfurt", "ss://YWVzLTI1Ni1nY206YQ@5.6.7.8:8388#Helsinki"), System.currentTimeMillis() - 86_400_000)
     private val out = Profile("p3", "Old provider", "https://old.example/sub", listOf("vless://a@9.9.9.9:443#Tokyo"), System.currentTimeMillis() - 3 * 86_400_000,
@@ -57,6 +58,7 @@ open class Screens {
         val prefix = when (this) {
             is ScreensSmall -> "small_"
             is ScreensRust -> "rust_ru_"
+            is ScreensRu -> "ru_"
             else -> ""
         }
         captureRoboImage("build/shots/$prefix$name.png") {
@@ -83,6 +85,10 @@ open class Screens {
 
     @Test fun profiles() = shot("profiles", Tab.Profiles) {
         Profiles(all, Pick("p1", 0, server.name), setOf("p3"), mapOf("p2" to t(R.string.err_update, "timeout")), {}, { all }, {}, false, null, {})
+    }
+    /** Only the free plan: the screen people see after the first start. */
+    @Test fun profilesOne() = shot("profiles_one", Tab.Profiles) {
+        Profiles(listOf(free), Pick("p1", 0, server.name), emptySet(), emptyMap(), {}, { listOf(free) }, {}, false, null, {})
     }
     @Test fun profilesEmpty() = shot("profiles_empty", Tab.Profiles) { Profiles(emptyList(), null, emptySet(), emptyMap(), {}, { emptyList() }, {}, false, null, {}) }
     @Test fun profilesEmptyError() = shot("profiles_empty_error", Tab.Profiles) {
@@ -111,3 +117,7 @@ class ScreensSmall : Screens()
 class ScreensRust : Screens() {
     override val theme = "rust"
 }
+
+/** The green theme in Russian: the screenshots for the README and the download page. */
+@Config(sdk = [34], qualifiers = "ru-w393dp-h851dp-xxhdpi")
+class ScreensRu : Screens()
