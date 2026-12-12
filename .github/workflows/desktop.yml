@@ -58,7 +58,7 @@ jobs:
         run: gh release upload "${{ inputs.release || github.ref_name }}" "$PKG" --clobber
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
