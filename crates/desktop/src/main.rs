@@ -938,9 +938,6 @@ fn main() -> Result<(), slint::PlatformError> {
     sysproxy::restore();
     kelp_core::logger::init("info");
     let ru = system_is_russian();
-    if ru {
-        let _ = slint::select_bundled_translation("ru");
-    }
     // Russian IP list next to the state file (shipped beside the program, or in the macOS bundle's Resources).
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
         let dst = state::dir().join("rules");
@@ -957,6 +954,9 @@ fn main() -> Result<(), slint::PlatformError> {
     // Skia: anti-aliased shapes and text (the default renderer looked jagged on some screens).
     let _ = slint::BackendSelector::new().renderer_name("skia".into()).select();
     let ui = AppWindow::new()?;
+    // Only works after the first component exists (before it, Slint picks the regional-format
+    // locale by itself, which may differ from the UI language the rest of Kelp follows).
+    let _ = slint::select_bundled_translation(if ru { "ru" } else { "en" });
     ui.set_version(env!("CARGO_PKG_VERSION").into());
     let app = Arc::new(App {
         saved: Mutex::new(Saved::load()),

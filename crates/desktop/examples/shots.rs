@@ -50,10 +50,9 @@ fn main() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(Shots(window.clone()))).expect("platform");
     let lang = std::env::args().nth(2).unwrap_or_else(|| "ru".into());
-    if lang == "ru" {
-        let _ = slint::select_bundled_translation("ru");
-    }
     let ui = AppWindow::new().expect("ui");
+    // after the first component, or Slint keeps the system's language
+    let _ = slint::select_bundled_translation(if lang == "ru" { "ru" } else { "en" });
     window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: 2.0 });
     window.set_size(slint::PhysicalSize::new(840, 1520));
     ui.show().expect("show");
