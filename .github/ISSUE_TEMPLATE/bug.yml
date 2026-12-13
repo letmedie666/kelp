@@ -1,0 +1,37 @@
+name: Ошибка / Bug
+description: Что-то не работает / Something does not work
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Не вставляйте ссылки на подписку и конфиги целиком:** в них ваш ключ. Достаточно протокола и транспорта, например «VLESS + REALITY + XHTTP».
+        **Do not paste subscription links or full configs:** they contain your key. The protocol and transport are enough, e.g. "VLESS + REALITY + XHTTP".
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Платформа / Platform
+      options: [Android, Windows, macOS, Linux]
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: Версия Kelp и системы / Kelp and OS version
+      placeholder: Kelp 0.6.9, Android 14
+    validations: {required: true}
+  - type: input
+    id: protocol
+    attributes:
+      label: Протокол и транспорт / Protocol and transport
+      placeholder: VLESS + REALITY + gRPC
+  - type: textarea
+    id: what
+    attributes:
+      label: Что случилось / What happened
+      description: Что делали, что ожидали, что получили / Steps, expected, actual
+    validations: {required: true}
+  - type: textarea
+    id: log
+    attributes:
+      label: Лог / Log
+      description: Если есть. Уберите адреса серверов и ключи / If any. Remove server addresses and keys
+      render: text
