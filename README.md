@@ -62,7 +62,7 @@
 | VLESS | TCP, WebSocket, HTTPUpgrade, gRPC, XHTTP · TLS, REALITY, XTLS Vision |
 | Trojan | TCP, WebSocket, HTTPUpgrade, gRPC, XHTTP · TLS |
 | Shadowsocks | AEAD, 2022 |
-| Hysteria 2 | Salamander, pinSHA256, port hopping |
+| Hysteria 2 | Salamander, pinSHA256 · ссылки с диапазоном портов (подключение к первому) |
 | WireGuard | без драйвера, внутри приложения · pre-shared key, reserved (WARP) |
 | SOCKS5 | TCP и UDP · логин и пароль |
 | olcRTC | только Android |
