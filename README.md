@@ -1,30 +1,23 @@
 <p align="center">
-  <img src="assets/kelp-icon-1024.png" width="96" alt="">
-</p>
-
-<h1 align="center">Kelp</h1>
-
-<p align="center">
-  Лёгкий VPN-клиент на Rust для Android, Windows, macOS и Linux.<br>
-  Без рекламы и регистрации, российские сайты можно пускать напрямую.
+  <img src="docs/banner.png" width="100%" alt="Kelp: лёгкий VPN-клиент на Rust для Android, Windows, macOS и Linux">
 </p>
 
 <p align="center">
-  <a href="https://cdn.osmiumvps.com/app/"><b>Скачать</b></a> ·
-  <a href="https://github.com/letmedie666/kelp/releases/latest">Релизы</a> ·
-  <a href="https://t.me/bourbonvpnbot">Бот BOURBON VPN</a>
+  <a href="https://cdn.osmiumvps.com/app/"><b>Скачать</b></a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://github.com/letmedie666/kelp/releases/latest">Релизы</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="https://t.me/bourbonvpnbot">Бот BOURBON VPN</a>&nbsp;&nbsp;·&nbsp;&nbsp;<a href="#english">English</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/letmedie666/kelp/releases/latest"><img src="https://img.shields.io/github/v/release/letmedie666/kelp?label=release&color=a3c46c&labelColor=0d1f1b" alt="release"></a>
-  <img src="https://img.shields.io/badge/Android%20·%20Windows%20·%20macOS%20·%20Linux-15302a?labelColor=0d1f1b" alt="platforms">
-  <img src="https://img.shields.io/badge/core-Rust-a3c46c?labelColor=0d1f1b" alt="Rust">
+  <a href="https://github.com/letmedie666/kelp/releases/latest"><img src="https://img.shields.io/github/v/release/letmedie666/kelp?label=release&color=a3c46c&labelColor=15302a" alt="release"></a>
+  <img src="https://img.shields.io/badge/core-Rust-a3c46c?labelColor=15302a" alt="Rust">
+  <img src="https://img.shields.io/badge/Android-Kotlin%20%2B%20Compose-a3c46c?labelColor=15302a" alt="Android">
+  <img src="https://img.shields.io/badge/desktop-Slint-a3c46c?labelColor=15302a" alt="Slint">
 </p>
 
+Без рекламы и регистрации. Подключение в одно нажатие, российские сайты можно пускать напрямую,
+подписки любого провайдера с остатком трафика и датой окончания.
+
 <p align="center">
-  <img src="docs/screens/home.png" width="240" alt="Подключено">
-  <img src="docs/screens/servers.png" width="240" alt="Серверы и бесплатный тариф">
-  <img src="docs/screens/settings.png" width="240" alt="Настройки">
+  <img src="docs/screens/showcase.png" width="100%" alt="Главная, профили и настройки">
 </p>
 
 <p align="center"><sub>Две темы: зелёная Kelp и оранжевая Rust, цвет акцента выбирается в настройках.</sub></p>
@@ -38,7 +31,7 @@
 - **Рунет напрямую:** российские сайты и IP идут мимо VPN, всё остальное через сервер.
 - **Бесплатный тариф BOURBON VPN:** 10 ГБ в месяц при первом запуске, без Telegram и аккаунта.
 - **Android:** весь телефон через VPN (VpnService), приложения-исключения, свой DNS, IPv6.
-- **Windows:** системный прокси (ничего больше на ПК не меняется) или режим «весь компьютер» (TUN, нужны права администратора).
+- **Компьютер:** системный прокси (ничего больше на ПК не меняется) или режим «весь компьютер» (TUN, нужны права администратора).
 
 **Платформы:** Android 8+ (arm64, armv7), Windows 10/11 x64, Linux x64, macOS 11+ (Apple silicon и Intel). iOS пока нет.
 
