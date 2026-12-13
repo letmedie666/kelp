@@ -5,7 +5,7 @@
 <h1 align="center">Kelp</h1>
 
 <p align="center">
-  <b>VPN-клиент на Rust для Android, Windows, macOS и Linux.</b><br>
+  VPN-клиент на Rust для Android, Windows, macOS и Linux.<br>
   Без рекламы и аккаунта. Подписка любого провайдера, российские сайты напрямую.
 </p>
 
@@ -16,6 +16,15 @@
 <p align="center">
   <a href="https://github.com/letmedie666/kelp/releases/latest"><img src="https://img.shields.io/github/v/release/letmedie666/kelp?color=a3c46c&labelColor=0d1f1b&label=release" alt="Release"></a>
   <a href="https://github.com/letmedie666/kelp/actions/workflows/desktop.yml"><img src="https://github.com/letmedie666/kelp/actions/workflows/desktop.yml/badge.svg" alt="Build"></a>
+</p>
+
+<p align="center">
+  <a href="#скачать">Скачать</a> ·
+  <a href="#bourbon-vpn">BOURBON VPN</a> ·
+  <a href="#возможности">Возможности</a> ·
+  <a href="#протоколы">Протоколы</a> ·
+  <a href="#вопросы">Вопросы</a> ·
+  <a href="#сборка">Сборка</a>
 </p>
 
 <p align="center">
@@ -34,17 +43,7 @@
 | macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.6.9/Kelp-0.2.0-macos.zip) | macOS 11+, Apple silicon и Intel |
 | Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.6.9/Kelp-0.2.0-linux-x64.tar.gz) | glibc 2.35+ |
 
-Контрольные суммы: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.6.9/sha256.txt). Сборка для macOS не подписана Apple: при первом запуске
-откройте её через «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».
-
-## Возможности
-
-- Подключение в одно нажатие
-- Подписки любого провайдера: остаток трафика и дата окончания из `subscription-userinfo`
-- Российские сайты и IP мимо VPN
-- Android: весь телефон через VPN, приложения-исключения, свой DNS, IPv6
-- Компьютер: системный прокси или весь трафик через TUN
-- Две темы, выбор цвета акцента, русский и английский интерфейс
+Контрольные суммы: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.6.9/sha256.txt).
 
 ## BOURBON VPN
 
@@ -60,6 +59,17 @@ Kelp работает с любым провайдером, а с BOURBON VPN с
 
 Оплата через СБП, криптовалюту или звёзды Telegram. В приложении кнопка «Убрать лимит» ведёт в бота, после оплаты лимит снимается сам.
 
+## Возможности
+
+- Подключение в одно нажатие
+- Подписки любого провайдера, остаток трафика и дата окончания из `subscription-userinfo`
+- Российские сайты и IP мимо VPN
+- Android: весь телефон через VPN, приложения-исключения, свой DNS, IPv6
+- Компьютер: системный прокси или весь трафик через TUN
+- Две темы, выбор цвета акцента, русский и английский интерфейс
+
+Чтобы добавить своего провайдера, откройте «Профили» → «Добавить профиль» и вставьте ссылку на подписку. Подойдут и сами конфиги: ссылки `vless://`, `trojan://`, `ss://`, `hy2://`, `wg://` по одной на строку или список в base64. На Android подписку можно открыть ссылкой `kelp://add/<адрес подписки>`.
+
 ## Протоколы
 
 | Протокол | Транспорты и опции |
@@ -71,6 +81,14 @@ Kelp работает с любым провайдером, а с BOURBON VPN с
 | WireGuard | |
 | SOCKS5 | |
 | olcRTC | только Android |
+
+## Вопросы
+
+**macOS не даёт открыть приложение.** Сборка не подписана Apple. При первом запуске откройте её через «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».
+
+**Режим «весь компьютер» не включается.** TUN требует прав администратора. На Windows запустите Kelp от имени администратора, на macOS и Linux через `sudo`. Без них работает режим «Системный прокси».
+
+**На Linux сайты не идут через VPN в режиме прокси.** Kelp сам настраивает прокси только в GNOME и KDE. В других окружениях укажите в браузере или системе SOCKS5 или HTTP `127.0.0.1:2080`. Адрес показан внизу экрана настроек.
 
 ## Сборка
 
