@@ -63,8 +63,8 @@
 | Trojan | TCP, WebSocket, HTTPUpgrade, gRPC, XHTTP · TLS |
 | Shadowsocks | AEAD, 2022 |
 | Hysteria 2 | Salamander, pinSHA256, port hopping |
-| WireGuard | |
-| SOCKS5 | |
+| WireGuard | без драйвера, внутри приложения · pre-shared key, reserved (WARP) |
+| SOCKS5 | TCP и UDP · логин и пароль |
 | olcRTC | только Android |
 
 ## Вопросы
