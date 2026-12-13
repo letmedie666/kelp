@@ -92,3 +92,7 @@ cargo build --release -p kelp-desktop    # программа для компь�
 | `crates/desktop` | приложение для Windows, macOS и Linux на Slint |
 | `crates/cli` | `kelp test <ссылка>`: проверка сервера из командной строки |
 | `apps/android` | Android-приложение на Kotlin и Jetpack Compose |
+
+## Лицензия
+
+[GPL-3.0](LICENSE). Можно использовать, менять и распространять, но форки тоже должны оставаться открытыми.
