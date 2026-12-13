@@ -20,7 +20,6 @@
 
 <p align="center">
   <a href="#скачать">Скачать</a> ·
-  <a href="#bourbon-vpn">BOURBON VPN</a> ·
   <a href="#возможности">Возможности</a> ·
   <a href="#протоколы">Протоколы</a> ·
   <a href="#вопросы">Вопросы</a> ·
@@ -44,20 +43,6 @@
 | Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.6.9/Kelp-0.2.0-linux-x64.tar.gz) | glibc 2.35+ |
 
 Контрольные суммы: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.6.9/sha256.txt).
-
-## BOURBON VPN
-
-Kelp работает с любым провайдером, а с BOURBON VPN сразу: при первом запуске приложение само получает бесплатный тариф.
-
-| | Бесплатно | Подписка |
-|---|---|---|
-| Цена | 0 ₽ | 100 ₽ в месяц, за год 960 ₽ |
-| Трафик | 10 ГБ в месяц | без лимита |
-| Claude | нет | работает |
-| Протоколы | gRPC, Hysteria 2, REALITY, RTC | все, плюс XHTTP |
-| Регистрация | не нужна | оплата в [@bourbonvpnbot](https://t.me/bourbonvpnbot) |
-
-Оплата через СБП, криптовалюту или звёзды Telegram. В приложении кнопка «Убрать лимит» ведёт в бота, после оплаты лимит снимается сам.
 
 ## Возможности
 
