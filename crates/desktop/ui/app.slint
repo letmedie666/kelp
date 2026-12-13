@@ -125,22 +125,34 @@ component Secondary inherits Rectangle {
     callback clicked;
     height: 50px;
     border-radius: 14px;
-    border-width: 1px;
-    border-color: Pal.line;
-    background: touch.has-hover ? Pal.surface : transparent;
+    background: touch.has-hover ? Pal.line : Pal.surface;
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     Text { text: root.text; color: Pal.text; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
 }
 
-/// Destructive action: red fill, white text.
+/// Destructive action: quieter than Primary on purpose (tonal fill, red text).
 component Danger inherits Rectangle {
     in property <string> text;
     callback clicked;
     height: 50px;
     border-radius: 14px;
-    background: touch.has-hover ? Pal.error.brighter(6%) : Pal.error;
+    background: touch.has-hover ? Pal.line : Pal.surface;
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    Text { text: root.text; color: white; font-size: 15px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    Text { text: root.text; color: Pal.error; font-size: 15px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+/// Round icon button on a tonal fill.
+component RoundButton inherits Rectangle {
+    in property <length> size: 40px;
+    in property <color> fill: Pal.surface;
+    in property <color> hover-fill: Pal.line;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: root.size; height: root.size;
+    border-radius: root.size / 2;
+    background: rb.has-hover && root.enabled ? root.hover-fill : root.fill;
+    rb := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    @children
 }
 
 component Header inherits HorizontalLayout {
@@ -149,13 +161,11 @@ component Header inherits HorizontalLayout {
     callback back;
     height: 56px;
     spacing: 6px;
-    if root.can-back : Rectangle {
-        width: 36px;
-        border-radius: 18px;
-        background: bt.has-hover ? Pal.surface : transparent;
-        bt := TouchArea { mouse-cursor: pointer; clicked => { root.back(); } }
-        Chevron { back: true; }
+    if root.can-back : VerticalLayout {
+        alignment: center;
+        RoundButton { clicked => { root.back(); } Chevron { back: true; } }
     }
+    if root.can-back : Rectangle { width: 6px; }
     Text { text: root.title; color: Pal.text; font-size: 22px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
 }
 
@@ -470,19 +480,29 @@ export component AppWindow inherits Window {
             if root.page == 0 && root.tab == 1 : VerticalLayout {
                 padding: 24px; padding-top: 8px; padding-bottom: 0px; spacing: 8px;
                 HorizontalLayout {
-                    spacing: 4px;
+                    spacing: 8px;
                     Header { title: @tr("Profiles"); }
-                    if root.profiles.length > 0 : Rectangle {
-                        width: 40px;
-                        border-radius: 20px;
-                        background: rt.has-hover ? Pal.surface : transparent;
-                        rt := TouchArea { mouse-cursor: pointer; clicked => { if (!root.testing) { root.refresh-servers(); } } }
-                        RefreshIcon { spinning: root.testing; }
+                    if root.profiles.length > 0 : VerticalLayout {
+                        alignment: center;
+                        RoundButton { clicked => { if (!root.testing) { root.refresh-servers(); } } RefreshIcon { spinning: root.testing; } }
                     }
-                    Rectangle {
-                        width: 84px;
-                        at := TouchArea { mouse-cursor: pointer; clicked => { root.edit-profile(""); } }
-                        Text { text: @tr("Add"); color: at.has-hover ? Pal.kelp.brighter(10%) : Pal.kelp; font-size: 15px; font-weight: 500; horizontal-alignment: right; vertical-alignment: center; width: parent.width; }
+                    // the empty screen has its own big add button
+                    if root.profiles.length > 0 : VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 20px;
+                            background: at.has-hover ? Pal.line : Pal.surface;
+                            at := TouchArea { mouse-cursor: pointer; clicked => { root.edit-profile(""); } }
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 16px; spacing: 6px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Path { width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; stroke: Pal.kelp; stroke-width: 2px; commands: "M 7 1.5 L 7 12.5 M 1.5 7 L 12.5 7"; }
+                                }
+                                Text { text: @tr("Add"); color: Pal.kelp; font-size: 14px; font-weight: 500; vertical-alignment: center; }
+                            }
+                        }
                     }
                 }
                 if root.profiles.length == 0 : VerticalLayout {
@@ -515,13 +535,13 @@ export component AppWindow inherits Window {
                                             Muted { text: p.info; wrap: no-wrap; }
                                             if p.problem != "" : Text { text: p.problem; color: Pal.error; font-size: 13px; wrap: word-wrap; }
                                         }
-                                        VerticalLayout { alignment: center; Fold { open: p.expanded; } }
-                                        Rectangle {
-                                            width: 40px;
-                                            border-radius: 20px;
-                                            background: pt.has-hover ? Pal.line : transparent;
-                                            pt := TouchArea { mouse-cursor: pointer; clicked => { root.edit-profile(p.id); } }
-                                            Pencil { }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            RoundButton { size: 36px; fill: Pal.line.with-alpha(0.55); hover-fill: Pal.line.with-alpha(0.55); enabled: false; Fold { open: p.expanded; } }
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            RoundButton { size: 36px; fill: Pal.line.with-alpha(0.55); hover-fill: Pal.line; clicked => { root.edit-profile(p.id); } Pencil { stroke: Pal.text; } }
                                         }
                                     }
                                 }
@@ -657,6 +677,7 @@ export component AppWindow inherits Window {
                     if root.edit-error != "" : Text { text: root.edit-error; color: Pal.error; font-size: 13px; wrap: word-wrap; }
                     Rectangle { height: 6px; }
                     Primary { text: root.edit-busy ? @tr("Loading…") : @tr("Save"); clicked => { if (!root.edit-busy) { root.save-profile(root.edit-id, root.edit-name, root.edit-source); } } }
+                    if root.edit-id != "" : Rectangle { height: 14px; }
                     if root.edit-id != "" : Danger {
                         text: root.delete-armed ? @tr("Click again to delete") : @tr("Delete profile");
                         clicked => { if (root.delete-armed) { root.delete-profile(root.edit-id); } else { root.delete-armed = true; } }
