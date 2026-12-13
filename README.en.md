@@ -32,12 +32,12 @@ Kelp has its own core instead of wrapping xray or sing-box: protocols, REALITY, 
 
 | Platform | File | Requirements |
 |---|---|---|
-| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.6.9/kelp-0.6.9-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.6.9/kelp-0.6.9-armv7.apk) | Android 8+ |
-| Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.6.9/Kelp-0.2-windows-x64.zip) | Windows 10, 11 |
-| macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.6.9/Kelp-0.2.0-macos.zip) | macOS 11+, Apple silicon and Intel |
-| Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.6.9/Kelp-0.2.0-linux-x64.tar.gz) | glibc 2.35+ |
+| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.7.0/kelp-0.7.0-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.7.0/kelp-0.7.0-armv7.apk) | Android 8+ |
+| Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.7.0/Kelp-0.2-windows-x64.zip) | Windows 10, 11 |
+| macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.7.0/Kelp-0.2.0-macos.zip) | macOS 11+, Apple silicon and Intel |
+| Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.7.0/Kelp-0.2.0-linux-x64.tar.gz) | glibc 2.35+ |
 
-Checksums: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.6.9/sha256.txt).
+Checksums: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.7.0/sha256.txt).
 
 ## Features
 

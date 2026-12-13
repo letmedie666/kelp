@@ -77,12 +77,19 @@ fun Profiles(
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
         Header(t(R.string.profiles)) {
             if (profiles.isNotEmpty()) {
-                Box(
-                    Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = t(R.string.refresh_servers)) { testAll() },
-                    contentAlignment = Alignment.Center,
-                ) { RefreshIcon(testing) }
+                RoundButton(40.dp, K.Surface, t(R.string.refresh_servers), { testAll() }) { RefreshIcon(testing) }
+                Spacer(Modifier.width(8.dp))
             }
-            BasicText(t(R.string.add), style = Type.Body.copy(color = K.Kelp), modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { onEdit(null) }.padding(10.dp))
+            // the empty screen has its own big add button
+            if (profiles.isNotEmpty()) Row(
+                Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(K.Surface)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { onEdit(null) }.padding(start = 12.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PlusIcon()
+                Spacer(Modifier.width(6.dp))
+                BasicText(t(R.string.add), style = Type.Body.copy(color = K.Kelp, fontSize = Type.Small.fontSize))
+            }
         }
         if (profiles.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
@@ -123,12 +130,9 @@ fun Profiles(
                         Spacer(Modifier.width(8.dp))
                         // folds and unfolds the server list (the whole row does the same)
                         val turn by androidx.compose.animation.core.animateFloatAsState(if (expanded) 180f else 0f, androidx.compose.animation.core.tween(200), label = "fold")
-                        Box(Modifier.graphicsLayer { rotationZ = turn }) { ChevronDown() }
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = t(R.string.edit_profile)) { onEdit(p) },
-                            contentAlignment = Alignment.Center,
-                        ) { PencilIcon() }
+                        RoundButton(36.dp, K.Line.copy(alpha = 0.55f)) { Box(Modifier.graphicsLayer { rotationZ = turn }) { ChevronDown() } }
+                        Spacer(Modifier.width(8.dp))
+                        RoundButton(36.dp, K.Line.copy(alpha = 0.55f), t(R.string.edit_profile), { onEdit(p) }) { PencilIcon(K.Text) }
                     }
                     if (expanded) {
                         Box(Modifier.fillMaxWidth().height(1.dp).background(K.Line))
@@ -242,12 +246,9 @@ fun ProfileEdit(profile: Profile?, link: String, error: String?, busy: Boolean, 
                     armed = false
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Box(
-                Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).background(K.Error)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { if (armed) onDelete() else armed = true },
-                contentAlignment = Alignment.Center,
-            ) { BasicText(if (armed) t(R.string.delete_confirm) else t(R.string.delete_profile), style = Type.Body.copy(color = androidx.compose.ui.graphics.Color.White)) }
+            // Quieter than Save on purpose: tonal fill, red text, set apart.
+            Spacer(Modifier.height(28.dp))
+            SecondaryButton(if (armed) t(R.string.delete_confirm) else t(R.string.delete_profile), color = K.Error) { if (armed) onDelete() else armed = true }
         }
         Spacer(Modifier.height(24.dp))
     }

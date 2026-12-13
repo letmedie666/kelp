@@ -45,6 +45,27 @@ fun RadioDot(on: Boolean) {
     Box(Modifier.size(12.dp).clip(CircleShape).background(if (on) K.Kelp else K.Surface).border(1.5.dp, if (on) K.Kelp else K.Line, CircleShape))
 }
 
+/** "+" drawn in strokes, for add actions. */
+@Composable
+fun PlusIcon(color: androidx.compose.ui.graphics.Color = K.Kelp) {
+    Canvas(Modifier.size(16.dp)) {
+        val w = size.width
+        val st = 2.dp.toPx()
+        drawLine(color, Offset(w * 0.5f, w * 0.15f), Offset(w * 0.5f, w * 0.85f), st, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.15f, w * 0.5f), Offset(w * 0.85f, w * 0.5f), st, StrokeCap.Round)
+    }
+}
+
+/** Round icon button on a tonal fill, so it reads as a button and not as decoration. */
+@Composable
+fun RoundButton(size: androidx.compose.ui.unit.Dp, fill: androidx.compose.ui.graphics.Color, label: String? = null, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+    Box(
+        Modifier.size(size).clip(CircleShape).background(fill)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) { content() }
+}
+
 /** Small "v" for folding lists. */
 @Composable
 fun ChevronDown() {
@@ -59,8 +80,8 @@ fun ChevronDown() {
 fun Header(title: String, onBack: (() -> Unit)? = null, action: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) {
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onBack), contentAlignment = Alignment.Center) { Chevron(back = true) }
-            Spacer(Modifier.width(6.dp))
+            RoundButton(40.dp, K.Surface, null, onBack) { Chevron(back = true) }
+            Spacer(Modifier.width(12.dp))
         }
         BasicText(title, style = Type.Title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         action?.invoke()
@@ -118,7 +139,7 @@ fun PrimaryButton(text: String, modifier: Modifier = Modifier, onClick: () -> Un
 @Composable
 fun SecondaryButton(text: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = K.Text, onClick: () -> Unit) {
     Box(
-        modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).border(1.dp, K.Line, RoundedCornerShape(16.dp))
+        modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(16.dp)).background(K.Surface)
             .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { BasicText(text, style = Type.Body.copy(color = color)) }

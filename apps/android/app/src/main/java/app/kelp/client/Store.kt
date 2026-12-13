@@ -206,7 +206,7 @@ class Store(private val ctx: Context) {
             .put("log_level", if (s.verbose) "debug" else "info")
             .put("inbounds", JSONArray().put(JSONObject().put("type", "tun").put("mtu", 1500)))
             .put("outbounds", JSONArray().put(
-                if (link.startsWith("olcrtc://")) JSONObject().put("tag", "proxy").put("type", "socks").put("server", "127.0.0.1").put("port", OLC_PORT)
+                if (link.startsWith("olcrtc://")) olcSocks().let { (port, user, pass) -> JSONObject().put("tag", "proxy").put("type", "socks").put("server", "127.0.0.1").put("port", port).put("username", user).put("password", pass) }
                 else JSONObject().put("tag", "proxy").put("link", link)
             ))
             .put(
@@ -237,7 +237,15 @@ class Store(private val ctx: Context) {
 
     companion object {
         const val UPDATE_EVERY_MS = 10 * 60_000L
-        const val OLC_PORT = 10871
+        /**
+         * olcRTC's local SOCKS port, fresh for every connect: a random port with a random
+         * login, so other apps on the phone cannot use it to find or reach the VPN exit.
+         */
+        fun olcSocks(): Triple<Int, String, String> {
+            val rnd = java.security.SecureRandom()
+            fun token() = ByteArray(12).also { rnd.nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            return Triple(20000 + rnd.nextInt(40000), token(), token())
+        }
         private val PLAN_NAMES = setOf("BOURBON VPN", "BOURBON VPN FREE")
         private val LOCK = Any()
         /** A profile went from free to paid or back (its keys are different now); set by the running VPN. */

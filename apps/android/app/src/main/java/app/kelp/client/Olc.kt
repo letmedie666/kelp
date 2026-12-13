@@ -31,12 +31,12 @@ data class OlcLink(val provider: String, val transport: String, val room: String
     }
 }
 
-/** Runs the olcRTC engine (Go, via gomobile) and exposes it as a local SOCKS5 port. */
+/** Runs the olcRTC engine (Go, via gomobile) and exposes it as a local SOCKS5 port with a login. */
 object Olc {
     private var rt: app.kelp.olc.mobile.Runtime? = null
 
     /** Starts the engine and waits until it has joined the call room. Throws with the engine's message on failure. */
-    fun start(link: OlcLink, port: Int, protect: (Int) -> Boolean) {
+    fun start(link: OlcLink, port: Int, user: String, pass: String, protect: (Int) -> Boolean) {
         stop()
         // keep the Go engine small: it collects more often instead of growing
         runCatching { app.kelp.olc.mobile.Mobile.setMemoryLimit(64L shl 20) }
@@ -47,6 +47,7 @@ object Olc {
         r.setKey(link.key)
         r.setSocksListenHost("127.0.0.1")
         r.setSocksPort(port.toLong())
+        r.setSocksCredentials(user, pass)
         r.setUDP(true)
         r.setProtector { fd -> protect(fd.toInt()) }
         rt = r

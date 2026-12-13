@@ -162,7 +162,10 @@ class KelpVpn : VpnService() {
         worker = Thread({
             if (olc != null) {
                 // Join the call room first; the core then talks to olcRTC's local SOCKS port.
-                val err = runCatching { Olc.start(olc, Store.OLC_PORT) { fd -> protect(fd) } }.exceptionOrNull()
+                val socks = runCatching { org.json.JSONObject(config).getJSONArray("outbounds").getJSONObject(0) }.getOrNull()
+                val err = runCatching {
+                    Olc.start(olc, socks!!.getInt("port"), socks.getString("username"), socks.getString("password")) { fd -> protect(fd) }
+                }.exceptionOrNull()
                 if (err != null || mustEnd) {
                     Olc.stop()
                     runCatching { android.os.ParcelFileDescriptor.adoptFd(fd).close() }
