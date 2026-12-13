@@ -1,15 +1,33 @@
-# Kelp
+<p align="center">
+  <img src="assets/kelp-icon-1024.png" width="96" alt="">
+</p>
 
-Свой VPN-клиент: ядро на Rust, приложение для Android и программа для Windows.
-Лёгкий, без рекламы и регистрации, российские сайты можно пускать напрямую.
+<h1 align="center">Kelp</h1>
 
-<p>
+<p align="center">
+  Лёгкий VPN-клиент на Rust для Android, Windows, macOS и Linux.<br>
+  Без рекламы и регистрации, российские сайты можно пускать напрямую.
+</p>
+
+<p align="center">
+  <a href="https://cdn.osmiumvps.com/app/"><b>Скачать</b></a> ·
+  <a href="https://github.com/letmedie666/kelp/releases/latest">Релизы</a> ·
+  <a href="https://t.me/bourbonvpnbot">Бот BOURBON VPN</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/letmedie666/kelp/releases/latest"><img src="https://img.shields.io/github/v/release/letmedie666/kelp?label=release&color=a3c46c&labelColor=0d1f1b" alt="release"></a>
+  <img src="https://img.shields.io/badge/Android%20·%20Windows%20·%20macOS%20·%20Linux-15302a?labelColor=0d1f1b" alt="platforms">
+  <img src="https://img.shields.io/badge/core-Rust-a3c46c?labelColor=0d1f1b" alt="Rust">
+</p>
+
+<p align="center">
   <img src="docs/screens/home.png" width="240" alt="Подключено">
   <img src="docs/screens/servers.png" width="240" alt="Серверы и бесплатный тариф">
   <img src="docs/screens/settings.png" width="240" alt="Настройки">
 </p>
 
-Две темы: зелёная Kelp и оранжевая Rust, цвет акцента выбирается в настройках.
+<p align="center"><sub>Две темы: зелёная Kelp и оранжевая Rust, цвет акцента выбирается в настройках.</sub></p>
 
 ## Что умеет
 
@@ -22,11 +40,22 @@
 - **Android:** весь телефон через VPN (VpnService), приложения-исключения, свой DNS, IPv6.
 - **Windows:** системный прокси (ничего больше на ПК не меняется) или режим «весь компьютер» (TUN, нужны права администратора).
 
-Платформы: Android 8+ (arm64, armv7), Windows 10/11 x64, Linux x64, macOS 11+ (Apple silicon и Intel). iOS пока нет.
+**Платформы:** Android 8+ (arm64, armv7), Windows 10/11 x64, Linux x64, macOS 11+ (Apple silicon и Intel). iOS пока нет.
 
 Linux и macOS собираются в GitHub Actions при каждом релизе. На macOS программа не подписана Apple: первый раз откройте её
 через правый клик → «Открыть». Режим «весь компьютер» на Linux и macOS нужно запускать через `sudo`; системный прокси Kelp
 включает сам (macOS, GNOME, KDE), на других рабочих столах укажите прокси `127.0.0.1:2080` вручную.
+
+## Установка
+
+| Платформа | Файл | Как запустить |
+|---|---|---|
+| Android 8+ | `kelp-*-arm64.apk` (старые телефоны: `armv7`) | открыть APK, разрешить установку |
+| Windows 10/11 | `Kelp-*-windows-x64.zip` | распаковать, запустить `Kelp.exe` |
+| macOS 11+ | `Kelp-*-macos.zip` | перетащить в «Программы», первый раз правый клик → «Открыть» |
+| Linux x64 | `Kelp-*-linux-x64.tar.gz` | распаковать, запустить `./kelp` |
+
+Все файлы и `sha256.txt` лежат в [релизах](https://github.com/letmedie666/kelp/releases/latest) и на [странице загрузки](https://cdn.osmiumvps.com/app/).
 
 ## Устройство
 
@@ -34,7 +63,7 @@ Linux и macOS собираются в GitHub Actions при каждом рел
 |---|---|
 | `crates/core` | ядро: протоколы, TLS/REALITY, TUN, маршрутизация, DNS |
 | `crates/android` | JNI-мост для приложения |
-| `crates/desktop` | программа для Windows (Slint) |
+| `crates/desktop` | программа для Windows, macOS и Linux (Slint) |
 | `crates/cli` | `kelp` для командной строки (`kelp test <ссылка>`: пинг через сервер) |
 | `apps/android` | приложение на Kotlin + Jetpack Compose |
 
@@ -54,3 +83,11 @@ cargo run --release -p kelp-desktop --example shots --features shots -- out ru
 ```
 
 Для Android нужны Android SDK, NDK 27 и `cargo-ndk`.
+
+
+## English
+
+Kelp is a lightweight VPN client with a Rust core: Android (Kotlin + Compose) and desktop (Slint) for Windows, macOS and Linux.
+It speaks VLESS (TCP/WS/HTTPUpgrade/gRPC/XHTTP, TLS, REALITY, Vision), Trojan, Shadowsocks (AEAD, 2022), Hysteria 2 and WireGuard,
+imports any provider's subscription, shows the remaining traffic from `subscription-userinfo`, and can route Russian sites directly.
+Downloads: [releases](https://github.com/letmedie666/kelp/releases/latest). The UI is in Russian and English.
