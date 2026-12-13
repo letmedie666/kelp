@@ -19,11 +19,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screens/home.png" width="18%" alt="Главный экран">
-  <img src="docs/screens/servers.png" width="18%" alt="Профили">
-  <img src="docs/screens/plan.png" width="18%" alt="Остаток трафика">
-  <img src="docs/screens/settings.png" width="18%" alt="Настройки">
-  <img src="docs/screens/rust.png" width="18%" alt="Тема Rust">
+  <img src="docs/screens/home.png" width="23%" alt="Главный экран">
+  <img src="docs/screens/servers.png" width="23%" alt="Профили">
+  <img src="docs/screens/plan.png" width="23%" alt="Остаток трафика">
+  <img src="docs/screens/settings.png" width="23%" alt="Настройки">
 </p>
 
 ## Скачать
@@ -46,6 +45,20 @@
 - Android: весь телефон через VPN, приложения-исключения, свой DNS, IPv6
 - Компьютер: системный прокси или весь трафик через TUN
 - Две темы, выбор цвета акцента, русский и английский интерфейс
+
+## BOURBON VPN
+
+Kelp работает с любым провайдером, а с BOURBON VPN сразу: при первом запуске приложение само получает бесплатный тариф.
+
+| | Бесплатно | Подписка |
+|---|---|---|
+| Цена | 0 ₽ | 100 ₽ в месяц, за год 960 ₽ |
+| Трафик | 10 ГБ в месяц | без лимита |
+| Claude | нет | работает |
+| Протоколы | gRPC, Hysteria 2, REALITY, RTC | все, плюс XHTTP |
+| Регистрация | не нужна | оплата в [@bourbonvpnbot](https://t.me/bourbonvpnbot) |
+
+Оплата через СБП, криптовалюту или звёзды Telegram. В приложении кнопка «Убрать лимит» ведёт в бота, после оплаты лимит снимается сам.
 
 ## Протоколы
 
