@@ -186,6 +186,11 @@ class Store(private val ctx: Context) {
         get() = p.getBoolean("wanted", false)
         set(v) = p.edit().putBoolean("wanted", v).apply()
 
+    /** When a new process took up the VPN of a killed one (see [KelpApp]). */
+    var revived: Long
+        get() = p.getLong("revived", 0L)
+        set(v) = p.edit().putLong("revived", v).apply()
+
     var askedNotifications: Boolean
         get() = p.getBoolean("asked_notifications", false)
         set(v) = p.edit().putBoolean("asked_notifications", v).apply()
