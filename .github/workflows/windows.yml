@@ -1,0 +1,61 @@
+# Kelp for Windows: built from source, then the real program is checked on this throwaway computer
+# (system proxy, whole-computer mode, crashes). No real servers or keys are involved.
+name: windows
+
+on:
+  push:
+    branches: [next]
+    paths: ["crates/core/**", "crates/desktop/**", "tests/windows/**", ".github/workflows/windows.yml", "Cargo.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test -q -p kelp-core -p kelp-desktop
+      - name: Build
+        run: cargo build --release -p kelp-desktop
+      - name: Package
+        shell: bash
+        run: |
+          V=$(grep -m1 '^version' crates/desktop/Cargo.toml | cut -d'"' -f2)
+          D=Kelp-$V-windows-x64
+          mkdir -p $D/rules
+          cp target/release/Kelp.exe $D/
+          cp apps/android/app/src/main/assets/rules/geoip-ru.txt $D/rules/
+          curl -sSLo wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
+          echo "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun.zip" | sha256sum -c
+          unzip -p wintun.zip wintun/bin/amd64/wintun.dll > $D/wintun.dll
+          echo "D=$D" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kelp-windows
+          path: ${{ env.D }}
+      - name: The real thing
+        shell: bash
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo SagerNet/sing-box --pattern 'sing-box-*-windows-amd64.zip'
+          unzip -q sing-box-*-windows-amd64.zip && mv sing-box-*/sing-box.exe sb.exe
+          python tests/windows/run.py "$D" sb.exe out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-test
+          path: |
+            out
+            kelp.log
+            sb.log
