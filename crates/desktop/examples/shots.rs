@@ -89,10 +89,10 @@ fn main() {
     ui.set_fill(1.0);
     ui.set_status_title(t("Connected", "Подключено"));
     ui.set_status_sub(t("1:02:03  ·  48 ms", "1:02:03  ·  48 мс"));
-    ui.set_down_speed(t("24.6 Mbit/s", "24.6 Мбит/с"));
-    ui.set_up_speed(t("1.2 Mbit/s", "1.2 Мбит/с"));
-    ui.set_down_total(t("received 1.71 GB", "скачано 1.71 ГБ"));
-    ui.set_up_total(t("sent 52.1 MB", "отдано 52.1 МБ"));
+    ui.set_down_speed(t("25 Mbit/s", "25 Мбит/с"));
+    ui.set_up_speed(t("1.2 Mbit/s", "1,2 Мбит/с"));
+    ui.set_down_total(t("received 1.71 GB", "скачано 1,71 ГБ"));
+    ui.set_up_total(t("sent 52.1 MB", "отдано 52,1 МБ"));
     save(&window, &dir, &format!("{lang}_home_on"));
     // a 15-inch laptop at 150 %
     ui.set_win_height(slint::LogicalSize::new(0.0, 628.0).height);
@@ -168,7 +168,7 @@ fn main() {
     ui.set_edit_plan(PlanInfo {
         show: true,
         has_traffic: true,
-        left_text: t("6.65 GB of 10 GB", "6.65 ГБ из 10 ГБ"),
+        left_text: t("6.65 GB of 10 GB", "6,65 ГБ из 10 ГБ"),
         fraction: 0.665,
         traffic_alert: false,
         has_date: true,

@@ -76,7 +76,7 @@
     <string name="notif_connecting">Подключаю…</string>
     <string name="disconnect">Отключить</string>
 
-    <string name="u_kbps">%.0f Кбит/с</string>
+    <string name="u_kbps">%.0f кбит/с</string>
     <string name="u_mbps1">%.1f Мбит/с</string>
     <string name="u_mbps0">%.0f Мбит/с</string>
     <string name="u_kb">%.0f КБ</string>

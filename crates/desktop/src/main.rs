@@ -154,33 +154,36 @@ impl App {
         }
     }
 
+    /// A number with its decimal mark: "1.2", in Russian "1,2".
+    fn num(&self, v: f64, digits: usize) -> String {
+        let s = format!("{v:.digits$}");
+        if self.ru { s.replace('.', ",") } else { s }
+    }
+
     fn mbit(&self, bps: f64) -> String {
-        let (v, u) = if bps >= 1e6 { (bps / 1e6, self.tr("Mbit/s", "Мбит/с")) } else { (bps / 1e3, self.tr("kbit/s", "Кбит/с")) };
-        if (1e6..10e6).contains(&bps) {
-            format!("{v:.1} {u}")
-        } else {
-            format!("{v:.0} {u}")
-        }
+        let (v, u) = if bps >= 1e6 { (bps / 1e6, self.tr("Mbit/s", "Мбит/с")) } else { (bps / 1e3, self.tr("kbit/s", "кбит/с")) };
+        format!("{} {u}", self.num(v, (1e6..10e6).contains(&bps) as usize))
     }
 
     fn bytes(&self, b: u64) -> String {
         let f = b as f64;
-        if f >= 1099511627776.0 {
-            format!("{:.2} {}", f / 1099511627776.0, self.tr("TB", "ТБ"))
+        let (v, digits, unit) = if f >= 1099511627776.0 {
+            (f / 1099511627776.0, 2, self.tr("TB", "ТБ"))
         } else if f >= 1073741824.0 {
-            format!("{:.2} {}", f / 1073741824.0, self.tr("GB", "ГБ"))
+            (f / 1073741824.0, 2, self.tr("GB", "ГБ"))
         } else if f >= 1048576.0 {
-            format!("{:.1} {}", f / 1048576.0, self.tr("MB", "МБ"))
+            (f / 1048576.0, 1, self.tr("MB", "МБ"))
         } else {
-            format!("{:.0} {}", f / 1024.0, self.tr("KB", "КБ"))
-        }
+            (f / 1024.0, 0, self.tr("KB", "КБ"))
+        };
+        format!("{} {unit}", self.num(v, digits))
     }
 
     /// "10 GB" rather than "10.00 GB".
     fn whole_bytes(&self, b: u64) -> String {
         let s = self.bytes(b);
         let Some((num, unit)) = s.split_once(' ') else { return s };
-        let num = if num.contains('.') { num.trim_end_matches('0').trim_end_matches('.') } else { num };
+        let num = if num.contains(['.', ',']) { num.trim_end_matches('0').trim_end_matches(['.', ',']) } else { num };
         format!("{num} {unit}")
     }
 
