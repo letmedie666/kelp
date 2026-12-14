@@ -9,7 +9,7 @@ on:
       release:
         description: "Release tag whose files are checked"
         required: true
-        default: "v0.6.9"
+        default: "v0.8.0"
 
 jobs:
   check:
@@ -20,9 +20,10 @@ jobs:
           - os: ubuntu-22.04
             pkg: "Kelp-*-linux-x64.tar.gz"
             sb: "sing-box-*-linux-amd64.tar.gz"
-          - os: macos-latest
+          # (the arm64 Macs of GitHub are often all taken)
+          - os: macos-15-intel
             pkg: "Kelp-*-macos.zip"
-            sb: "sing-box-*-darwin-arm64.tar.gz"
+            sb: "sing-box-*-darwin-amd64.tar.gz"
     runs-on: ${{ matrix.os }}
     env:
       GH_TOKEN: ${{ github.token }}

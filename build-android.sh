@@ -6,7 +6,8 @@ set -u
 cd "$(dirname "$0")"
 export PATH="$HOME/.cargo/bin:$PATH"
 # NDK and JDK: from the environment, or the usual Android Studio places on Windows.
-export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-${LOCALAPPDATA:-$HOME/AppData/Local}/Android/sdk/ndk/27.2.12479018}"
+[ -d "${ANDROID_NDK_HOME:-}" ] || ANDROID_NDK_HOME="${LOCALAPPDATA:-$HOME/AppData/Local}/Android/sdk/ndk/27.2.12479018"
+export ANDROID_NDK_HOME
 export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
 export JAVA_HOME="${JAVA_HOME:-C:/Program Files/Android/Android Studio/jbr}"
 GRADLE=apps/android/app/build.gradle
