@@ -36,7 +36,7 @@ jobs:
           cp apps/android/app/src/main/assets/rules/geoip-ru.txt $D/rules/
           curl -sSLo wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
           echo "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun.zip" | sha256sum -c
-          unzip -p wintun.zip wintun/bin/amd64/wintun.dll > $D/wintun.dll
+          python -c "import zipfile; open('$D/wintun.dll', 'wb').write(zipfile.ZipFile('wintun.zip').read('wintun/bin/amd64/wintun.dll'))"
           echo "D=$D" >> $GITHUB_ENV
       - uses: actions/upload-artifact@v4
         with:
