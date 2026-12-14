@@ -1,0 +1,203 @@
+"""Drives a real Android (the emulator in CI): installs Kelp, connects it to a test server on the
+runner and checks what an app inside the VPN, and an app excluded from it, can reach.
+
+usage: run.py <apk> <link> <out dir>     adb must see exactly one device with root"""
+import json, os, re, subprocess, sys, time
+from xml.sax.saxutils import escape
+
+APK, LINK, OUT = sys.argv[1:4]
+PKG = "app.kelp.client"
+DATA = f"/data/data/{PKG}"
+FAR = "198.51.100.10"  # only the proxy server knows where this is
+os.makedirs(OUT, exist_ok=True)
+results = []
+
+
+def adb(*a, timeout=60, check=False):
+    try:
+        r = subprocess.run(["adb", *a], capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return ""
+    if check and r.returncode:
+        raise SystemExit(f"adb {a}: {r.stdout!r} {r.stderr!r}")
+    return r.stdout.decode(errors="replace").replace("\r", "").strip()
+
+
+def sh(cmd, timeout=60):
+    return adb("shell", cmd, timeout=timeout)
+
+
+def as_shell(cmd, timeout=30):
+    """As an ordinary uid (2000), not as root."""
+    return adb("shell", f"su 2000 {cmd}", timeout=timeout)
+
+
+def report(name, ok, got=""):
+    results.append(ok)
+    print(("PASS  " if ok else "FAIL  ") + name + (f"   [{got}]" if got else ""), flush=True)
+
+
+def shot(name):
+    with open(f"{OUT}/{name}.png", "wb") as f:
+        f.write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=60).stdout)
+
+
+def prefs(bypass=(), links=(LINK,), **extra):
+    """The app's saved state: one profile, no free plan request, the given exclusions."""
+    prof = [{"id": "ci", "name": "CI", "url": "", "links": list(links), "updated": 0}]
+    kv = {"profiles": json.dumps(prof), "pick_profile": "ci", "pick_name": "", "dns": "1.1.1.1", "theme": "kelp"} | {k: v for k, v in extra.items() if isinstance(v, str)}
+    fl = {"free_taken": True, "ru_direct": False, "ipv6": True, "auto_update": False, "verbose": True} | {k: v for k, v in extra.items() if isinstance(v, bool)}
+    x = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+    x += "".join(f'<string name="{k}">{escape(v)}</string>\n' for k, v in kv.items())
+    x += "".join(f'<boolean name="{k}" value="{str(v).lower()}" />\n' for k, v in fl.items())
+    x += '<int name="pick_index" value="0" />\n<set name="bypass_apps">\n' + "".join(f"<string>{b}</string>\n" for b in bypass) + "</set>\n</map>\n"
+    open("prefs.xml", "w", encoding="utf-8").write(x)
+    sh(f"am force-stop {PKG}")
+    time.sleep(1)
+    adb("push", "prefs.xml", "/data/local/tmp/prefs.xml")
+    owner = sh(f"stat -c %u:%g {DATA}")
+    sh(f"mkdir -p {DATA}/shared_prefs && cp /data/local/tmp/prefs.xml {DATA}/shared_prefs/kelp.xml && chown -R {owner} {DATA}/shared_prefs && chmod 660 {DATA}/shared_prefs/kelp.xml && restorecon -R {DATA}/shared_prefs")
+
+
+def nodes():
+    """(text or description, clickable, bounds) of what is on the screen."""
+    for _ in range(4):
+        sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", timeout=40)
+        x = sh("cat /sdcard/ui.xml")
+        if "<node" in x:
+            break
+        time.sleep(1)
+    out = []
+    for m in re.finditer(r"<node [^>]*>", x):
+        n = m.group(0)
+        g = lambda k: (re.search(rf' {k}="([^"]*)"', n) or [None, ""])[1]
+        b = [int(v) for v in re.findall(r"\d+", g("bounds"))]
+        out.append((g("text") or g("content-desc"), g("clickable") == "true", b))
+    return out
+
+
+def tap(b):
+    sh(f"input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}")
+
+
+def tap_text(t):
+    for txt, _, b in nodes():
+        if txt == t:
+            tap(b)
+            time.sleep(1.2)
+            return True
+    print(f"  (no {t!r} on the screen)", flush=True)
+    return False
+
+
+def open_app():
+    sh(f"am start -W -n {PKG}/.MainActivity")
+    time.sleep(3)
+
+
+def big_button():
+    """The round connect button: the largest square thing that can be tapped."""
+    sq = [b for _, c, b in nodes() if c and abs((b[2] - b[0]) - (b[3] - b[1])) <= 4 and b[2] - b[0] > 250]
+    return max(sq, key=lambda b: b[2] - b[0]) if sq else None
+
+
+def up():
+    return "inet " in sh("ip -4 addr show dev tun0 2>/dev/null")
+
+
+def connect():
+    b = big_button()
+    if not b:
+        shot("no_button")
+        print("no connect button:", nodes()[:12])
+        return None
+    tap(b)
+    for _ in range(40):
+        time.sleep(0.5)
+        if up():
+            break
+    time.sleep(4)  # the server check runs after the interface appears
+    return b
+
+
+def probe(kind, dev="", ip=FAR, port=None):
+    port = port or {"tcp": 80, "udp": 9002, "big": 9002, "dns": 53}[kind]
+    return as_shell(f"/data/local/tmp/probe {kind} {ip} {port} {dev}")
+
+
+def recover(kind="tcp", limit=90):
+    """Seconds until traffic flows through the VPN again (None: never)."""
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        if "TUNNEL" in probe(kind):
+            return round(time.time() - t0, 1)
+        time.sleep(0.5)
+    return None
+
+
+def main():
+    adb("wait-for-device")
+    adb("root")
+    time.sleep(2)
+    adb("wait-for-device")
+    print("android", sh("getprop ro.build.version.release"), "kernel", sh("uname -r"), flush=True)
+    adb("push", "probe", "/data/local/tmp/probe", check=True)
+    sh("chmod 755 /data/local/tmp/probe")
+    adb("install", "-r", "-g", APK, timeout=180, check=True)
+    sh(f"appops set {PKG} ACTIVATE_VPN allow")
+    sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
+    print("without VPN:", probe("tcp"), flush=True)
+
+    print("== every app in the VPN", flush=True)
+    prefs()
+    open_app()
+    shot("home_off")
+    b = connect()
+    report("VPN is up", up())
+    shot("home_on")
+    r = probe("tcp"); report("TCP goes through the VPN", "TUNNEL" in r, r)
+    r = probe("udp"); report("UDP goes through the VPN", "TUNNEL" in r, r)
+    r = probe("dns", ip="172.19.0.2"); report("DNS is answered", "ANSWER" in r, r)
+    r = probe("big"); report("UDP larger than the MTU arrives whole", "TUNNEL 3000" in r, r)
+    time.sleep(2)
+    r = probe("tcp"); report("the VPN survives it", up() and "TUNNEL" in r, r)
+    if not up() and b:
+        tap(b)
+        time.sleep(6)
+
+    print("== network switch (Wi-Fi off, then on)", flush=True)
+    sh("svc data enable; svc wifi disable")
+    s = recover(); report("traffic is back after Wi-Fi goes away", s is not None and s < 15, f"{s} s")
+    sh("svc wifi enable")
+    time.sleep(8)
+    s = recover(); report("traffic is back after Wi-Fi returns", s is not None and s < 15, f"{s} s")
+
+    print("== this uid excluded from the VPN", flush=True)
+    prefs(bypass=["com.android.shell"])
+    open_app()
+    connect()
+    report("VPN is up", up())
+    r = probe("tcp"); report("an excluded app goes around the VPN", "TUNNEL" not in r, r)
+    for kind in ("tcp", "udp", "big"):
+        r = probe(kind, "tun0"); report(f"an excluded app cannot use tun0: {kind}", "TUNNEL" not in r, r)
+    r = probe("dns", "tun0", ip="172.19.0.2"); report("an excluded app cannot use tun0: dns", "ANSWER" not in r, r)
+    r = probe("dns", "tun0", ip="8.8.8.8"); report("an excluded app cannot use tun0: dns 8.8.8.8", "ANSWER" not in r, r)
+
+    print("== screens", flush=True)
+    for lang, tabs in (("ru-RU", ("Профили", "Настройки", "Главная")), ("en-US", ("Profiles", "Settings", "Home"))):
+        sh(f"cmd locale set-app-locales {PKG} --locales {lang}")
+        time.sleep(1)
+        open_app()
+        for t in tabs:
+            if tap_text(t):
+                shot(f"{lang[:2]}_{t}")
+    sh(f"am force-stop {PKG}")
+
+    crash = [l for l in sh("logcat -d -b crash").splitlines() if "kelp" in l.lower()]
+    report("no crashes", not crash, "; ".join(crash[:3]))
+    open(f"{OUT}/logcat.txt", "w", encoding="utf-8").write(sh("logcat -d | grep -iE 'kelp|vpn|AndroidRuntime' | tail -400"))
+    print(f"\n{sum(results)} of {len(results)} passed", flush=True)
+    sys.exit(0 if all(results) else 1)
+
+
+main()

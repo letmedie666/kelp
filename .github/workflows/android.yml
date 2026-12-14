@@ -1,0 +1,103 @@
+# The Android app, built from source and checked on a real Android (an emulator): it connects to a
+# throwaway server on the runner, and an app excluded from the VPN tries to get in through tun0.
+# No real servers or keys are involved.
+name: android
+
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+      - name: Core for x86_64
+        run: |
+          cargo install cargo-ndk --locked
+          export ANDROID_NDK_HOME=$(ls -d $ANDROID_HOME/ndk/27.* | tail -1)
+          cargo ndk -t x86_64 -P 26 -o apps/android/app/src/main/jniLibs build --release -p kelp-android
+          rm -f apps/android/app/src/main/jniLibs/*/libboringtun.so apps/android/app/src/main/jniLibs/*/libtun_rs.so
+      - name: APK
+        working-directory: apps/android
+        run: bash gradlew assembleRelease -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: apps/android/app/build/outputs/apk/release/app-x86_64-release.apk
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Test server
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gcc -O2 -static -o probe tests/android/probe.c
+          gh release download --repo SagerNet/sing-box --pattern 'sing-box-*-linux-amd64.tar.gz'
+          tar -xzf sing-box-*-linux-amd64.tar.gz && mv sing-box-*/sing-box ./sb && ./sb version | head -1
+          KEY=$(openssl rand -base64 16)
+          cat > sb.json <<JSON
+          {"log":{"level":"info"},
+           "inbounds":[{"type":"shadowsocks","listen":"0.0.0.0","listen_port":8388,"method":"2022-blake3-aes-128-gcm","password":"$KEY"}],
+           "outbounds":[{"type":"direct","tag":"direct"}],
+           "route":{"rules":[
+             {"ip_cidr":["198.51.100.10/32"],"port":[80],"action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":9001},
+             {"ip_cidr":["198.51.100.10/32"],"port":[9002],"action":"route","outbound":"direct","override_address":"127.0.0.1","override_port":9002}]}}
+          JSON
+          ./sb check -c sb.json
+          ENC=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$KEY")
+          echo "ss://2022-blake3-aes-128-gcm:$ENC@10.0.2.2:8388#CI-test" > link.txt
+          nohup ./sb run -c sb.json > sb.log 2>&1 &
+          nohup python3 tests/android/servers.py link.txt > servers.log 2>&1 &
+      - name: Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 tests/android/run.py app-x86_64-release.apk "$(cat link.txt)" out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-${{ matrix.api }}
+          path: |
+            out
+            sb.log
+            servers.log
