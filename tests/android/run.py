@@ -98,7 +98,7 @@ def tap_text(t):
             tap(b)
             time.sleep(1.2)
             return True
-    print(f"  (no {t!r} on the screen)", flush=True)
+    print(f"  (no {t!r} on the screen: " + " | ".join(x for x, _, _ in nodes() if x)[:200] + ")", flush=True)
     return False
 
 
@@ -145,9 +145,21 @@ def probe(kind, dev="", ip=FAR, port=None):
 
 
 def cpu():
-    """Seconds of processor time Kelp has used so far."""
-    f = sh(f"cat /proc/$(pidof {PKG})/stat").rsplit(")", 1)[-1].split()
-    return (int(f[11]) + int(f[12])) / 100
+    """Seconds of processor time Kelp has used so far: {thread: seconds}."""
+    out = {}
+    for l in sh(f"cat /proc/$(pidof {PKG})/task/*/stat").splitlines():
+        m = re.match(r"(\d+) \((.*)\) (.*)", l)
+        if m:
+            f = m[3].split()
+            out[f"{m[2]} {m[1]}"] = (int(f[11]) + int(f[12])) / 100
+    return out
+
+
+def busy(a, b, sec):
+    """Share of one processor between two looks, in percent, and the threads that took it."""
+    d = {k: v - a.get(k, 0) for k, v in b.items() if v > a.get(k, 0)}
+    top = sorted(d.items(), key=lambda x: -x[1])[:6]
+    return sum(d.values()) / sec * 100, ", ".join(f"{k.rsplit(' ', 1)[0]} {v / sec * 100:.1f}" for k, v in top)
 
 
 def works():
@@ -196,8 +208,9 @@ def main():
     time.sleep(5)
     c0 = cpu()
     time.sleep(30)
-    used = (cpu() - c0) / 30 * 100
-    report("idle with the screen off: next to no processor time", used < 1.5, f"{used:.1f} %")
+    used, who = busy(c0, cpu(), 30)
+    conns = sh("cat /proc/net/tcp /proc/net/tcp6 | wc -l")
+    report("idle with the screen off: next to no processor time", used < 1.5, f"{used:.1f} %: {who}; {conns} connections on the phone")
     mem = re.search(r"TOTAL PSS:\s+(\d+)", sh(f"dumpsys meminfo {PKG}"))
     print(f"      memory {int(mem[1]) // 1024 if mem else '?'} MB", flush=True)
     sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
@@ -280,6 +293,8 @@ def main():
     open_app()
     connect()  # so that it is the phone's VPN app
     sh(f"settings put secure always_on_vpn_app {PKG}; settings put secure always_on_vpn_lockdown 0")
+    time.sleep(6)  # the system writes its settings with a delay
+    sh("sync")
     adb("reboot")
     time.sleep(10)
     adb("wait-for-device", timeout=180)
@@ -288,6 +303,10 @@ def main():
     time.sleep(3)
     adb("wait-for-device")
     s = until(lambda: up() and works(), 120); report("is on by itself", s is not None, f"{s} s after the boot")
+    if s is None:
+        shot("always_on")
+        print("      setting:", sh("settings get secure always_on_vpn_app"), flush=True)
+        print("      " + sh("logcat -d | grep -E ' (Vpn|VpnManagerService|kelp|AndroidRuntime) *:|KelpVpn' | tail -25").replace("\n", "\n      "), flush=True)
     sh("settings delete secure always_on_vpn_app")
     sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
 
