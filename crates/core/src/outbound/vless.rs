@@ -26,8 +26,8 @@ impl Vless {
             f => return Err(invalid(format!("vless flow {f} not supported"))),
         };
         let dialer = Dialer::new(c)?;
-        if vision && (!dialer.is_raw() || c.tls.reality_public_key.is_empty()) {
-            return Err(invalid("xtls-rprx-vision is supported over raw TCP + REALITY"));
+        if vision && !dialer.takes_vision() {
+            return Err(invalid("xtls-rprx-vision works only over TCP with TLS or REALITY"));
         }
         Ok(Vless { uuid: parse_uuid(&c.uuid)?, dialer, vision })
     }

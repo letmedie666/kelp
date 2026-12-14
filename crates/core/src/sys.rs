@@ -5,6 +5,52 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
+/// Hours, minutes and seconds of a moment on this device's clock.
+pub fn local_time(t: std::time::SystemTime) -> (u32, u32, u32) {
+    let unix = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;
+    let s = (unix + utc_offset(unix)).rem_euclid(86_400) as u32;
+    (s / 3600, s / 60 % 60, s % 60)
+}
+
+/// Seconds east of UTC at a moment (summer time included).
+pub fn utc_offset(unix: i64) -> i64 {
+    #[cfg(unix)]
+    {
+        // SAFETY: localtime_r writes only into the struct it is given.
+        unsafe {
+            let mut tm: libc::tm = std::mem::zeroed();
+            let t = unix as libc::time_t;
+            if libc::localtime_r(&t, &mut tm).is_null() {
+                return 0;
+            }
+            tm.tm_gmtoff as i64
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+        use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime};
+        // 100 ns steps since 1601
+        let ticks = (unix + 11_644_473_600) * 10_000_000;
+        let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        // SAFETY: plain conversions between structs on this stack.
+        unsafe {
+            let (mut utc, mut local): (SYSTEMTIME, SYSTEMTIME) = (std::mem::zeroed(), std::mem::zeroed());
+            let mut back: FILETIME = std::mem::zeroed();
+            if FileTimeToSystemTime(&ft, &mut utc) == 0 || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0 || SystemTimeToFileTime(&local, &mut back) == 0 {
+                return 0;
+            }
+            let l = ((back.dwHighDateTime as i64) << 32) | back.dwLowDateTime as i64;
+            (l / 10_000_000) - (ticks / 10_000_000)
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = unix;
+        0
+    }
+}
+
 static BIND_IF: AtomicU32 = AtomicU32::new(0);
 static BIND_IF_NAME: Mutex<String> = Mutex::new(String::new());
 
@@ -60,6 +106,10 @@ pub fn tcp_socket(sa: &SocketAddr) -> io::Result<tokio::net::TcpSocket> {
     if !sa.ip().is_loopback() {
         bind_if(&s, sa.is_ipv6())?;
     }
+    // Data nobody confirms for half a minute means the line is dead. The system itself would wait for
+    // a quarter of an hour, and the app's connection would hang as long.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let _ = s.set_tcp_user_timeout(Some(std::time::Duration::from_secs(30)));
     s.set_nonblocking(true)?;
     let std: std::net::TcpStream = s.into();
     Ok(tokio::net::TcpSocket::from_std_stream(std))
@@ -239,4 +289,16 @@ pub fn setup_routes(tun_index: u32, tun_name: &str, dns: &str, v6: bool) -> io::
     }
     #[allow(unreachable_code)]
     Ok(g)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_clock() {
+        let off = utc_offset(1_797_000_000);
+        assert!(off % 900 == 0 && (-12 * 3600..=14 * 3600).contains(&off), "{off}");
+        let (h, m, s) = local_time(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_797_000_000));
+        assert_eq!((h * 3600 + m * 60 + s) as i64, (1_797_000_000 + off).rem_euclid(86_400));
+    }
 }

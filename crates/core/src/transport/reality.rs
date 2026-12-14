@@ -432,6 +432,9 @@ pub async fn connect<S: AsyncRead + AsyncWrite + Unpin>(cfg: &RealityConfig, mut
                     transcript.extend_from_slice(&m);
                     break 'outer;
                 }
+                // a compressed certificate (offered, as Chrome does): the site REALITY hides behind
+                // answered, not the REALITY server, so it did not know our key
+                25 => return Err(invalid("reality: server verification failed (wrong public key/short id, or not a REALITY server)")),
                 x => return Err(invalid(format!("tls: unexpected handshake message {x}"))),
             }
             transcript.extend_from_slice(&m);

@@ -3,8 +3,15 @@ use std::collections::VecDeque;
 use std::io::Write;
 use std::sync::Mutex;
 
-static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
-const KEEP: usize = 200;
+/// (text without the time, times it came in a row, the time)
+static RECENT: Mutex<VecDeque<(String, u32, String)>> = Mutex::new(VecDeque::new());
+const KEEP: usize = 400;
+
+/// "15:02:11" where the device is.
+pub fn clock() -> String {
+    let (h, m, s) = crate::sys::local_time(std::time::SystemTime::now());
+    format!("{h:02}:{m:02}:{s:02}")
+}
 
 struct L(Mutex<Level>);
 
@@ -16,17 +23,24 @@ impl log::Log for L {
         if !self.enabled(r.metadata()) {
             return;
         }
-        let line = format!("[{}] {}", r.level(), r.args());
-        let _ = writeln!(std::io::stderr(), "{line}");
+        // the usual level needs no label
+        let line = match r.level() {
+            Level::Info => r.args().to_string(),
+            l => format!("{l}: {}", r.args()),
+        };
+        let time = clock();
+        let _ = writeln!(std::io::stderr(), "{time} {line}");
         let mut q = RECENT.lock().unwrap();
-        // collapse floods of the same message
-        if q.back().map(|l| l == &line).unwrap_or(false) {
+        // a flood of one message is one line with a count
+        if let Some(last) = q.back_mut().filter(|l| l.0 == line) {
+            last.1 += 1;
+            last.2 = time;
             return;
         }
         if q.len() >= KEEP {
             q.pop_front();
         }
-        q.push_back(line);
+        q.push_back((line, 1, time));
     }
     fn flush(&self) {}
 }
@@ -52,5 +66,5 @@ pub fn init(level: &str) {
 }
 
 pub fn recent() -> Vec<String> {
-    RECENT.lock().unwrap().iter().cloned().collect()
+    RECENT.lock().unwrap().iter().map(|(l, n, t)| if *n > 1 { format!("{t} {l} (×{n})") } else { format!("{t} {l}") }).collect()
 }

@@ -20,10 +20,20 @@ impl Socks {
         if c.server.is_empty() || c.port == 0 {
             return Err(invalid("socks: server/port missing"));
         }
+        if c.username.len() > 255 || c.password.len() > 255 {
+            return Err(invalid("socks: login too long"));
+        }
         Ok(Socks { server: Addr::new(crate::addr::Host::parse(&c.server), c.port), user: c.username.clone(), pass: c.password.clone() })
     }
 
+    /// A proxy that takes the connection and then says nothing must not hold the app for ever.
     async fn handshake(&self, cmd: u8, dst: &Addr) -> io::Result<(TcpStream, Addr)> {
+        tokio::time::timeout(std::time::Duration::from_secs(20), self.talk(cmd, dst))
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "socks: the proxy timed out"))?
+    }
+
+    async fn talk(&self, cmd: u8, dst: &Addr) -> io::Result<(TcpStream, Addr)> {
         let mut s = crate::transport::tcp_connect(&self.server).await?;
         let auth = !self.user.is_empty();
         s.write_all(if auth { &[5, 1, 2] } else { &[5, 1, 0] }).await?;
@@ -78,12 +88,13 @@ impl Outbound for Socks {
         let ra = relay.resolve().await?;
         let sock = crate::sys::udp_socket_for(&ra)?;
         sock.connect(ra).await?;
-        Ok(Box::new(SocksUdp { sock, _ctrl: ctrl }))
+        Ok(Box::new(SocksUdp { sock, rbuf: tokio::sync::Mutex::new(vec![0u8; 65536]), _ctrl: ctrl }))
     }
 }
 
 struct SocksUdp {
     sock: UdpSocket,
+    rbuf: tokio::sync::Mutex<Vec<u8>>,
     _ctrl: TcpStream, // the association lives as long as this connection
 }
 
@@ -96,7 +107,7 @@ impl PacketConn for SocksUdp {
         self.sock.send(&p).await.map(|_| ())
     }
     async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, Addr)> {
-        let mut pkt = vec![0u8; 65536];
+        let mut pkt = self.rbuf.lock().await;
         loop {
             let n = self.sock.recv(&mut pkt).await?;
             if n < 4 || pkt[2] != 0 {

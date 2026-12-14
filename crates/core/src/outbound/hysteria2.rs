@@ -131,6 +131,90 @@ impl AsyncUdpSocket for Salamander {
     }
 }
 
+// ---------- port hopping ----------
+
+/// Sends to another port of the server from time to time, so that no single flow is long-lived (some
+/// networks slow such ones down or cut them). QUIC never notices: it sees one address.
+struct Hop {
+    inner: Arc<dyn AsyncUdpSocket>,
+    /// The address QUIC believes in.
+    nominal: SocketAddr,
+    ports: Vec<(u16, u16)>,
+    every: Duration,
+    now: std::sync::Mutex<(u16, std::time::Instant)>,
+}
+
+impl fmt::Debug for Hop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Hop")
+    }
+}
+
+fn pick_port(ports: &[(u16, u16)]) -> u16 {
+    let total: u32 = ports.iter().map(|(a, b)| (*b - *a) as u32 + 1).sum();
+    let mut n = random_u32() % total.max(1);
+    for (a, b) in ports {
+        let len = (*b - *a) as u32 + 1;
+        if n < len {
+            return a + n as u16;
+        }
+        n -= len;
+    }
+    ports[0].0
+}
+
+impl Hop {
+    fn new(inner: Arc<dyn AsyncUdpSocket>, nominal: SocketAddr, ports: Vec<(u16, u16)>, every: Duration) -> Self {
+        let first = (pick_port(&ports), std::time::Instant::now());
+        Hop { inner, nominal, ports, every, now: std::sync::Mutex::new(first) }
+    }
+    fn port(&self) -> u16 {
+        let mut g = self.now.lock().unwrap();
+        if g.1.elapsed() >= self.every {
+            *g = (pick_port(&self.ports), std::time::Instant::now());
+        }
+        g.0
+    }
+}
+
+impl AsyncUdpSocket for Hop {
+    fn create_io_poller(self: Arc<Self>) -> Pin<Box<dyn UdpPoller>> {
+        self.inner.clone().create_io_poller()
+    }
+    fn try_send(&self, t: &Transmit) -> io::Result<()> {
+        let mut to = t.destination;
+        to.set_port(self.port());
+        self.inner.try_send(&Transmit { destination: to, ecn: t.ecn, contents: t.contents, segment_size: t.segment_size, src_ip: t.src_ip })
+    }
+    fn poll_recv(&self, cx: &mut Context, bufs: &mut [IoSliceMut<'_>], meta: &mut [RecvMeta]) -> Poll<io::Result<usize>> {
+        let n = ready!(self.inner.poll_recv(cx, bufs, meta))?;
+        for m in &mut meta[..n] {
+            let ip = match m.addr.ip() {
+                std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(Into::into).unwrap_or(m.addr.ip()),
+                ip => ip,
+            };
+            let p = m.addr.port();
+            // an answer may still come from the port before the last hop
+            if ip == self.nominal.ip() && self.ports.iter().any(|(a, b)| (*a..=*b).contains(&p)) {
+                m.addr = self.nominal;
+            }
+        }
+        Poll::Ready(Ok(n))
+    }
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.inner.local_addr()
+    }
+    fn max_transmit_segments(&self) -> usize {
+        self.inner.max_transmit_segments()
+    }
+    fn max_receive_segments(&self) -> usize {
+        self.inner.max_receive_segments()
+    }
+    fn may_fragment(&self) -> bool {
+        self.inner.may_fragment()
+    }
+}
+
 // ---------- minimal HTTP/3 + QPACK for the auth request ----------
 
 fn qpack_int(out: &mut Vec<u8>, flags: u8, prefix: u8, mut v: usize) {
@@ -241,6 +325,8 @@ type Sessions = Arc<std::sync::Mutex<std::collections::HashMap<u32, tokio::sync:
 
 struct Conn {
     conn: quinn::Connection,
+    /// The network it was made on (`net::generation`).
+    network: u64,
     sessions: Sessions,
     _ctrl: quinn::SendStream,
     _ep: quinn::Endpoint,
@@ -253,7 +339,14 @@ pub struct Hysteria2 {
     obfs: Option<Vec<u8>>,
     client: quinn::ClientConfig,
     down_bps: u64,
-    conn: Mutex<Option<Conn>>,
+    hop: Option<(Vec<(u16, u16)>, Duration)>,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    conn: Option<Conn>,
+    failed: crate::transport::Failure,
 }
 
 impl Hysteria2 {
@@ -282,15 +375,33 @@ impl Hysteria2 {
             obfs,
             client,
             down_bps: c.down_mbps as u64 * 125_000,
-            conn: Mutex::new(None),
+            // one port is not a range
+            hop: c.hop_ports.iter().any(|_| c.hop_ports.len() > 1 || c.hop_ports[0].0 != c.hop_ports[0].1).then(|| {
+                let every = if c.hop_interval == 0 { 30 } else { c.hop_interval.clamp(5, 3600) };
+                (c.hop_ports.clone(), Duration::from_secs(every))
+            }),
+            slot: Default::default(),
         })
     }
 
     async fn connect(&self) -> io::Result<Conn> {
+        let network = crate::net::generation();
         let sa = crate::transport::resolve_cached(&self.server).await?;
+        self.connect_to(sa, network).await.inspect_err(|e| {
+            // of several addresses the next one gets its turn
+            if e.kind() == io::ErrorKind::TimedOut {
+                crate::transport::resolve_failed(&self.server, sa);
+            }
+        })
+    }
+
+    async fn connect_to(&self, sa: SocketAddr, network: u64) -> io::Result<Conn> {
         let sock = crate::sys::std_udp_socket_for(&sa)?;
         let rt = Arc::new(TokioRuntime);
         let mut socket = rt.wrap_udp_socket(sock)?;
+        if let Some((ports, every)) = &self.hop {
+            socket = Arc::new(Hop::new(socket, sa, ports.clone(), *every));
+        }
         if let Some(key) = &self.obfs {
             socket = Arc::new(Salamander { inner: socket, key: key.clone() });
         }
@@ -298,7 +409,10 @@ impl Hysteria2 {
         let conn = tokio::time::timeout(crate::transport::CONNECT_TIMEOUT, ep.connect_with(self.client.clone(), sa, &self.sni).map_err(other)?)
             .await
             .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "hysteria2: quic handshake timed out"))?
-            .map_err(other)?;
+            .map_err(|e| match e {
+                quinn::ConnectionError::TimedOut => io::Error::new(io::ErrorKind::TimedOut, "hysteria2: quic handshake timed out"),
+                e => other(format!("hysteria2: {e}")),
+            })?;
         crate::stats::ping(conn.rtt());
         crate::stats::stage(crate::stats::ENCRYPTED);
         // HTTP/3 control stream with empty SETTINGS; must stay open.
@@ -352,20 +466,28 @@ impl Hysteria2 {
                 }
             }
         });
-        Ok(Conn { conn, sessions, _ctrl: ctrl, _ep: ep })
+        Ok(Conn { conn, network, sessions, _ctrl: ctrl, _ep: ep })
     }
 
     async fn get_conn(&self) -> io::Result<(quinn::Connection, Sessions)> {
-        let mut g = self.conn.lock().await;
-        if let Some(c) = g.as_ref() {
+        let came = std::time::Instant::now();
+        let mut g = self.slot.lock().await;
+        g.failed.since(came)?;
+        if let Some(c) = g.conn.as_ref().filter(|c| c.network == crate::net::generation()) {
             if c.conn.close_reason().is_none() {
                 crate::stats::ping(c.conn.rtt());
                 return Ok((c.conn.clone(), c.sessions.clone()));
             }
         }
-        let c = self.connect().await?;
+        let c = match self.connect().await {
+            Ok(c) => c,
+            Err(e) => return Err(g.failed.set(e)),
+        };
         let q = (c.conn.clone(), c.sessions.clone());
-        *g = Some(c);
+        if let Some(old) = g.conn.replace(c) {
+            // Made on another network: what still runs on it would hang until QUIC gives up (30 s).
+            old.conn.close(0u32.into(), b"");
+        }
         Ok(q)
     }
 }
@@ -409,7 +531,7 @@ impl Outbound for Hysteria2 {
                 Err(e) if tries == 0 => {
                     tries += 1;
                     log::debug!("hysteria2: reconnect after {e}");
-                    *self.conn.lock().await = None;
+                    self.slot.lock().await.conn = None;
                 }
                 Err(e) => return Err(other(e)),
             }
@@ -525,6 +647,15 @@ mod tests {
             put_varint(&mut b, v);
             assert_eq!(get_varint(&b), Some((v, b.len())));
         }
+    }
+    #[test]
+    fn hop_ports_cover_the_range() {
+        let ports = [(443, 443), (20000, 20003)];
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..500 {
+            seen.insert(pick_port(&ports));
+        }
+        assert_eq!(seen.into_iter().collect::<Vec<_>>(), [443, 20000, 20001, 20002, 20003]);
     }
     #[test]
     fn tcp_resp() {

@@ -19,9 +19,8 @@ quinn = { version = "0.11", default-features = false, features = ["rustls-ring",
 blake2 = "0.10"
 aes = "0.8"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
-netstack-smoltcp = "0.2"
 boringtun = { version = "0.7", default-features = false }
-smoltcp = { version = "0.14", default-features = false, features = ["std", "async", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp"] }
+smoltcp = { version = "0.14", default-features = false, features = ["std", "async", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "socket-udp", "auto-icmp-echo-reply"] }
 tun-rs = { version = "2", default-features = false, features = ["async_tokio"] }
 futures = { version = "0.3", default-features = false, features = ["std"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
@@ -36,10 +35,10 @@ x25519-dalek = { version = "2", features = ["static_secrets"] }
 socket2 = { version = "0.6", features = ["all"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Foundation"] }
+windows-sys = { version = "0.61", features = ["Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_Foundation", "Win32_System_Time"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util", "macros", "rt"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"

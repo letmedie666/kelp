@@ -72,7 +72,10 @@ async fn http(mut s: TcpStream, e: Arc<Engine>) -> io::Result<()> {
     let mut buf = Vec::with_capacity(1024);
     let end = loop {
         let mut chunk = [0u8; 1024];
-        let n = s.read(&mut chunk).await?;
+        let n = match tokio::time::timeout(std::time::Duration::from_secs(60), s.read(&mut chunk)).await {
+            Ok(r) => r?,
+            Err(_) => 0,
+        };
         if n == 0 {
             return Ok(());
         }
@@ -106,15 +109,18 @@ async fn http(mut s: TcpStream, e: Arc<Engine>) -> io::Result<()> {
         Addr::new(Host::parse(hostport), 80)
     };
     let mut req = format!("{method} {path} {ver}\r\n");
+    let upgrade = lines.clone().any(|l| l.to_ascii_lowercase().starts_with("upgrade:"));
     for l in lines {
         let lower = l.to_ascii_lowercase();
-        if l.is_empty() || lower.starts_with("proxy-connection:") || lower.starts_with("proxy-authorization:") {
+        if l.is_empty() || lower.starts_with("proxy-connection:") || lower.starts_with("proxy-authorization:") || (lower.starts_with("connection:") && !upgrade) {
             continue;
         }
         req.push_str(l);
         req.push_str("\r\n");
     }
-    req.push_str("\r\n");
+    // One request per connection: the rest of it is passed on as it is, and the next request of a
+    // browser (Firefox does this) may be for another site.
+    req.push_str(if upgrade { "\r\n" } else { "Connection: close\r\n\r\n" });
     let mut initial = req.into_bytes();
     initial.extend_from_slice(&rest);
     e.handle_tcp(s, dst, initial).await

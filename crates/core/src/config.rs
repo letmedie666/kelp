@@ -23,8 +23,6 @@ pub struct InboundConfig {
     pub name: String,
     pub address: Vec<String>,
     pub mtu: u16,
-    /// Use an existing TUN file descriptor (Android VpnService).
-    pub fd: Option<i32>,
     pub auto_route: bool,
 }
 
@@ -51,6 +49,10 @@ pub struct OutboundConfig {
     pub obfs_password: String,
     pub up_mbps: u32,
     pub down_mbps: u32,
+    /// Port hopping: the server listens on all of these, the client moves between them.
+    pub hop_ports: Vec<(u16, u16)>,
+    /// Seconds on one port (0 = 30).
+    pub hop_interval: u64,
     // wireguard
     pub private_key: String,
     pub peer_public_key: String,
@@ -138,6 +140,8 @@ pub struct DnsConfig {
     pub remote: String,
     /// Direct DNS, e.g. "77.88.8.8"; used for direct traffic.
     pub direct: String,
+    /// DNS servers of the network itself, asked along with `direct`.
+    pub system: Vec<std::net::IpAddr>,
 }
 
 pub fn parse(text: &str) -> Result<Config, serde_json::Error> {

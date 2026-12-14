@@ -22,11 +22,13 @@ const RETRY: Duration = Duration::from_secs(5);
 pub struct Health {
     start: Instant,
     pending_since: AtomicU64,
+    /// Rings when something starts to wait for the server; the watchdog sleeps until then.
+    waiting: tokio::sync::Notify,
 }
 
 impl Default for Health {
     fn default() -> Self {
-        Health { start: Instant::now(), pending_since: AtomicU64::new(0) }
+        Health { start: Instant::now(), pending_since: AtomicU64::new(0), waiting: Default::default() }
     }
 }
 
@@ -36,7 +38,9 @@ impl Health {
     }
     /// A tunnelled connection is being attempted.
     pub fn attempt(&self) {
-        let _ = self.pending_since.compare_exchange(0, self.now(), Ordering::Relaxed, Ordering::Relaxed);
+        if self.pending_since.compare_exchange(0, self.now(), Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            self.waiting.notify_one();
+        }
     }
     /// Something worked: traffic flows.
     pub fn ok(&self) {
@@ -53,6 +57,30 @@ impl Health {
 
 /// Real request through the outbound: HTTP 204 check. Ok(()) if any response bytes arrive.
 pub async fn probe(ob: &Arc<dyn Outbound>) -> io::Result<()> {
+    probe_for(ob, Duration::from_secs(4)).await
+}
+
+/// The check before the VPN is announced: a slow mobile network gets a second, longer try, a
+/// server that refuses does not.
+pub async fn first_check(ob: &Arc<dyn Outbound>) -> io::Result<()> {
+    let mut r = probe_for(ob, Duration::from_secs(5)).await;
+    if r.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::TimedOut) {
+        log::info!("server check: no answer in 5 s, once more");
+        r = probe_for(ob, Duration::from_secs(8)).await;
+    }
+    match r {
+        Ok(()) => {
+            log::info!("server check ok");
+            Ok(())
+        }
+        Err(e) => {
+            log::error!("server check failed: {e} ({})", crate::tools::explain(&e));
+            Err(io::Error::new(io::ErrorKind::NotConnected, format!("server check failed [{}]: {e}", crate::tools::cause(&e))))
+        }
+    }
+}
+
+async fn probe_for(ob: &Arc<dyn Outbound>, limit: Duration) -> io::Result<()> {
     let dst = Addr::new(Host::Domain("cp.cloudflare.com".into()), 80);
     let req = b"GET /generate_204 HTTP/1.1\r\nHost: cp.cloudflare.com\r\nConnection: close\r\n\r\n";
     let fut = async {
@@ -64,22 +92,31 @@ pub async fn probe(ob: &Arc<dyn Outbound>) -> io::Result<()> {
         }
         Ok(())
     };
-    tokio::time::timeout(Duration::from_secs(4), fut)
+    tokio::time::timeout(limit, fut)
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "probe timed out"))?
 }
 
 /// Runs until connectivity is lost for good; returns the reason.
 pub async fn watchdog(h: &Health, ob: Arc<dyn Outbound>) -> io::Error {
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut misses = 0u32;
+    let mut network = crate::net::generation();
     loop {
-        tick.tick().await;
         let Some(f) = h.failing_for() else {
             misses = 0;
+            h.waiting.notified().await;
             continue;
         };
+        if crate::net::generation() != network {
+            // another network: what failed on the old one does not count
+            network = crate::net::generation();
+            misses = 0;
+            h.ok();
+            h.attempt();
+            continue;
+        }
         if f < LIMIT {
+            tokio::time::sleep(LIMIT - f).await;
             continue;
         }
         match probe(&ob).await {
@@ -101,7 +138,7 @@ pub async fn watchdog(h: &Health, ob: Arc<dyn Outbound>) -> io::Error {
                 }
                 let secs = h.failing_for().unwrap_or(f).as_secs();
                 log::error!("no connection for {secs}s: {e} ({}), turning the VPN off", crate::tools::explain(&e));
-                return io::Error::new(io::ErrorKind::NotConnected, format!("no connection for {secs}s, VPN turned off"));
+                return io::Error::new(io::ErrorKind::NotConnected, format!("no connection for {secs}s [{}], VPN turned off", crate::tools::cause(&e)));
             }
         }
     }
@@ -149,6 +186,18 @@ mod tests {
         let t0 = tokio::time::Instant::now();
         let e = watchdog(&h, Arc::new(Dead)).await;
         assert_eq!(e.kind(), io::ErrorKind::NotConnected);
-        let _ = t0;
+        let t = t0.elapsed();
+        assert!(t >= LIMIT && t < Duration::from_secs(60), "after {t:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn watchdog_sleeps_while_all_is_well() {
+        let h = Health::default();
+        for _ in 0..50 {
+            h.attempt();
+            h.ok();
+        }
+        let r = tokio::time::timeout(Duration::from_secs(86_400), watchdog(&h, Arc::new(Dead))).await;
+        assert!(r.is_err(), "a day without trouble and it gave up");
     }
 }

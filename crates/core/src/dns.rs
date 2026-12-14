@@ -130,6 +130,13 @@ mod tests {
     }
 }
 
+/// Where the first question ends (name, type and class).
+pub fn question_end(b: &[u8]) -> Option<usize> {
+    query_name(b)?;
+    let end = skip_name(b, 12)? + 4;
+    (end <= b.len()).then_some(end)
+}
+
 /// (name, qtype) of the first question.
 pub fn query_key(b: &[u8]) -> Option<(String, u16)> {
     let name = query_name(b)?;

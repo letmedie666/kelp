@@ -19,7 +19,7 @@ const MAX_CONTENT: usize = 8192 - 21 - 1000;
 pub fn pad(out: &mut Vec<u8>, uuid: Option<&[u8; 16]>, cmd: u8, content: &[u8], long: bool) {
     let n = content.len();
     let padding = if long && n < 900 { (random_u32() % 500) as usize + 900 - n } else { (random_u32() % 256) as usize };
-    let padding = padding.min(8192 - 21 - n);
+    let padding = padding.min((8192usize - 21).saturating_sub(n));
     if let Some(u) = uuid {
         out.extend_from_slice(u);
     }

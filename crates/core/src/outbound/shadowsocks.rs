@@ -5,7 +5,7 @@ use crate::addr::Addr;
 use crate::config::OutboundConfig;
 use crate::crypto::random_u32;
 use crate::stream::BoxStream;
-use crate::transport::tcp_connect;
+use crate::transport::tcp_dial;
 use crate::util::{b64_decode, invalid};
 use async_trait::async_trait;
 use ring::aead;
@@ -113,23 +113,47 @@ pub struct Shadowsocks {
     server: Addr,
     m: Method,
     psk: Vec<u8>,
+    /// 2022 with many users on one port ("server key:user key"): the keys before the user's own.
+    above: Vec<Vec<u8>>,
+}
+
+/// The identity header tells the server whose key follows: one AES block per key above the user's,
+/// each holding the hash of the next key (SIP023).
+fn identity(m: Method, above: &[Vec<u8>], psk: &[u8], salt: &[u8], out: &mut Vec<u8>) {
+    for (i, k) in above.iter().enumerate() {
+        let next = above.get(i + 1).map_or(psk, |n| n);
+        let mut material = k.clone();
+        material.extend_from_slice(salt);
+        let sub = blake3::derive_key("shadowsocks 2022 identity subkey", &material);
+        let mut b: [u8; 16] = blake3::hash(next).as_bytes()[..16].try_into().unwrap();
+        Ecb::new(&sub[..m.key_len]).enc(&mut b);
+        out.extend_from_slice(&b);
+    }
 }
 
 impl Shadowsocks {
     pub fn new(c: &OutboundConfig) -> io::Result<Self> {
         let m = method(&c.method).ok_or_else(|| invalid(format!("shadowsocks: unsupported method {}", c.method)))?;
+        let mut above = Vec::new();
         let psk = if m.v2022 {
-            // multi-user "iPSK:uPSK" form: only single key supported
-            let k = c.password.split(':').last().unwrap_or("");
-            let k = b64_decode(k).ok_or_else(|| invalid("shadowsocks 2022: password must be base64"))?;
-            if k.len() != m.key_len {
-                return Err(invalid(format!("shadowsocks 2022: key must be {} bytes", m.key_len)));
+            for k in c.password.split(':') {
+                let k = b64_decode(k).ok_or_else(|| invalid("shadowsocks 2022: password must be base64"))?;
+                if k.len() != m.key_len {
+                    return Err(invalid(format!("shadowsocks 2022: key must be {} bytes", m.key_len)));
+                }
+                above.push(k);
             }
-            k
+            if above.len() > 1 && std::ptr::eq(m.alg, &aead::CHACHA20_POLY1305) {
+                return Err(invalid("shadowsocks 2022: several keys need an AES method"));
+            }
+            above.pop().unwrap_or_default()
         } else {
             bytes_to_key(c.password.as_bytes(), m.key_len)
         };
-        Ok(Shadowsocks { server: Addr::new(crate::addr::Host::parse(&c.server), c.port), m, psk })
+        if c.server.is_empty() || c.port == 0 {
+            return Err(invalid("shadowsocks: server/port missing"));
+        }
+        Ok(Shadowsocks { server: Addr::new(crate::addr::Host::parse(&c.server), c.port), m, psk, above })
     }
 }
 
@@ -140,14 +164,13 @@ fn now() -> u64 {
 #[async_trait]
 impl Outbound for Shadowsocks {
     async fn connect_tcp(&self, dst: &Addr, first: &[u8]) -> io::Result<BoxStream> {
-        let sa = crate::transport::resolve_cached(&self.server).await?;
-        let t0 = std::time::Instant::now();
-        let mut s = tcp_connect(&Addr::from_socket(sa)).await?;
-        crate::stats::ping(t0.elapsed());
+        let (mut s, rtt) = tcp_dial(&self.server).await?;
+        crate::stats::ping(rtt);
         crate::stats::stage(crate::stats::ENCRYPTED);
-        let salt: Vec<u8> = (0..self.m.key_len).map(|_| random_u32() as u8).collect();
+        let salt = crate::crypto::random::<32>()[..self.m.key_len].to_vec();
         let mut w = Cipher::new(self.m, &self.psk, &salt);
         let mut out = salt.clone();
+        identity(self.m, &self.above, &self.psk, &salt, &mut out);
         let mut addr = Vec::new();
         dst.write_socks(&mut addr);
         if self.m.v2022 {
@@ -397,7 +420,11 @@ struct SsUdp {
     sock: UdpSocket,
     m: Method,
     psk: Vec<u8>,
+    above: Vec<Vec<u8>>,
+    /// Block cipher of the packet header: the first key's when sending, the user's when receiving.
+    head: Option<Ecb>,
     ecb: Option<Ecb>,
+    rbuf: tokio::sync::Mutex<Vec<u8>>,
     session: u64,
     pid: std::sync::atomic::AtomicU64,
     send_key: Option<aead::LessSafeKey>,
@@ -423,7 +450,20 @@ impl Shadowsocks {
         } else {
             (None, None)
         };
-        Ok(Box::new(SsUdp { sock, m: self.m, psk: self.psk.clone(), ecb, session, pid: Default::default(), send_key, xchacha }))
+        let head = self.above.first().filter(|_| ecb.is_some()).map(|k| Ecb::new(k));
+        Ok(Box::new(SsUdp {
+            sock,
+            m: self.m,
+            psk: self.psk.clone(),
+            above: self.above.clone(),
+            head,
+            ecb,
+            rbuf: tokio::sync::Mutex::new(vec![0u8; 65536]),
+            session,
+            pid: Default::default(),
+            send_key,
+            xchacha,
+        }))
     }
 }
 
@@ -458,11 +498,19 @@ impl PacketConn for SsUdp {
             dst.write_socks(&mut body);
             body.extend_from_slice(buf);
             key.seal_in_place_append_tag(nonce, aead::Aad::empty(), &mut body).map_err(|_| invalid("seal"))?;
-            ecb.enc(&mut hdr);
+            let plain = hdr;
+            self.head.as_ref().unwrap_or(ecb).enc(&mut hdr);
             out.extend_from_slice(&hdr);
+            for (i, k) in self.above.iter().enumerate() {
+                let next = self.above.get(i + 1).unwrap_or(&self.psk);
+                let mut b: [u8; 16] = blake3::hash(next).as_bytes()[..16].try_into().unwrap();
+                b.iter_mut().zip(plain).for_each(|(x, p)| *x ^= p);
+                Ecb::new(k).enc(&mut b);
+                out.extend_from_slice(&b);
+            }
             out.extend_from_slice(&body);
         } else {
-            let salt: Vec<u8> = (0..self.m.key_len).map(|_| random_u32() as u8).collect();
+            let salt = crate::crypto::random::<32>()[..self.m.key_len].to_vec();
             let mut c = Cipher::new(self.m, &self.psk, &salt);
             out.extend_from_slice(&salt);
             let mut body = Vec::with_capacity(buf.len() + 32);
@@ -474,7 +522,7 @@ impl PacketConn for SsUdp {
     }
 
     async fn recv_from(&self, buf: &mut [u8]) -> io::Result<(usize, Addr)> {
-        let mut pkt = vec![0u8; 65536];
+        let mut pkt = self.rbuf.lock().await;
         loop {
             let n = self.sock.recv(&mut pkt).await?;
             let p = &mut pkt[..n];

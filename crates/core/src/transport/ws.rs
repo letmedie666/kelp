@@ -107,19 +107,7 @@ impl<S> WsStream<S> {
     }
 }
 
-impl<S: AsyncWrite + Unpin> WsStream<S> {
-    fn flush_buf(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while self.wpos < self.wbuf.len() {
-            let n = ready!(Pin::new(&mut self.inner).poll_write(cx, &self.wbuf[self.wpos..]))?;
-            if n == 0 {
-                return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
-            }
-            self.wpos += n;
-        }
-        self.wbuf.clear();
-        self.wpos = 0;
-        Poll::Ready(Ok(()))
-    }
+impl<S> WsStream<S> {
     fn frame(&mut self, op: u8, data: &[u8]) {
         let b = &mut self.wbuf;
         b.push(0x80 | op);
@@ -143,6 +131,21 @@ impl<S: AsyncWrite + Unpin> WsStream<S> {
     }
 }
 
+impl<S: AsyncWrite + Unpin> WsStream<S> {
+    fn flush_buf(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        while self.wpos < self.wbuf.len() {
+            let n = ready!(Pin::new(&mut self.inner).poll_write(cx, &self.wbuf[self.wpos..]))?;
+            if n == 0 {
+                return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+            }
+            self.wpos += n;
+        }
+        self.wbuf.clear();
+        self.wpos = 0;
+        Poll::Ready(Ok(()))
+    }
+}
+
 impl<S: AsyncRead + Unpin> AsyncRead for WsStream<S> {
     fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
@@ -151,7 +154,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for WsStream<S> {
                 return Poll::Ready(Ok(()));
             }
             if this.in_data && this.left > 0 && !this.raw.is_empty() {
-                let n = (this.left as usize).min(this.raw.len()).min(buf.remaining());
+                let n = this.left.min(this.raw.len() as u64).min(buf.remaining() as u64) as usize;
                 buf.put_slice(&this.raw[..n]);
                 this.raw.drain(..n);
                 this.left -= n as u64;
@@ -191,9 +194,16 @@ impl<S: AsyncRead + Unpin> AsyncRead for WsStream<S> {
                                 continue;
                             }
                             _ => {
-                                // ping/pong/other control: skip whole frame
-                                if this.raw.len() as u64 >= hl as u64 + len {
-                                    this.raw.drain(..hl + len as usize);
+                                // control frames are short by definition
+                                if len > 125 {
+                                    return Poll::Ready(Err(invalid("ws: bad control frame")));
+                                }
+                                if this.raw.len() >= hl + len as usize {
+                                    let body: Vec<u8> = this.raw.drain(..hl + len as usize).skip(hl).collect();
+                                    if op == 9 {
+                                        // the pong goes out with the next data
+                                        this.frame(10, &body);
+                                    }
                                     continue;
                                 }
                             }

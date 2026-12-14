@@ -72,6 +72,21 @@ impl Engine {
         if tag == "direct" { self.dns_direct.clone() } else { self.dns_remote.clone() }
     }
 
+    /// Who to ask about names that go around the VPN: the network's own DNS and the configured one.
+    pub fn direct_dns(&self) -> Vec<Addr> {
+        let v6 = crate::net::has_ipv6();
+        let mut v: Vec<Addr> = crate::net::dns()
+            .into_iter()
+            .filter(|ip| ip.is_ipv4() || v6)
+            .take(2)
+            .map(|ip| Addr::from_socket(std::net::SocketAddr::new(ip, 53)))
+            .collect();
+        if !v.contains(&self.dns_direct) {
+            v.push(self.dns_direct.clone());
+        }
+        v
+    }
+
     /// Resolves proxy server names before the TUN takes over system DNS.
     pub async fn prime_servers(&self) {
         for a in &self.servers {
@@ -89,22 +104,20 @@ impl Engine {
         }
     }
 
-    /// TCP from TUN: sniff the domain (TLS SNI / HTTP Host / DNS map) for routing.
-    pub async fn handle_tcp_tun<S: AsyncStream>(&self, client: S, dst: std::net::SocketAddr) -> io::Result<()> {
+    /// TCP from TUN: sniff the domain (TLS SNI / HTTP Host / DNS map) for routing. On an error the
+    /// caller still has the stream and can reset it.
+    pub async fn handle_tcp_tun<S: AsyncStream>(&self, client: &mut S, dst: std::net::SocketAddr) -> io::Result<()> {
         self.relay(client, Addr::from_socket(dst), Vec::new(), true).await
     }
 
     /// Relays a client TCP connection. `initial` holds bytes already read.
-    pub async fn handle_tcp<S: AsyncStream>(&self, client: S, dst: Addr, initial: Vec<u8>) -> io::Result<()> {
-        self.relay(client, dst, initial, false).await
+    pub async fn handle_tcp<S: AsyncStream>(&self, mut client: S, dst: Addr, initial: Vec<u8>) -> io::Result<()> {
+        self.relay(&mut client, dst, initial, false).await
     }
 
-    async fn relay<S: AsyncStream>(&self, client: S, dst: Addr, initial: Vec<u8>, sniff: bool) -> io::Result<()> {
+    async fn relay<S: AsyncStream>(&self, client: &mut S, dst: Addr, mut initial: Vec<u8>, sniff: bool) -> io::Result<()> {
         crate::stats::UP.fetch_add(initial.len() as u64, std::sync::atomic::Ordering::Relaxed);
-        self.relay_inner(crate::stats::Counted(client), dst, initial, sniff).await
-    }
-
-    async fn relay_inner<S: AsyncStream>(&self, mut client: S, dst: Addr, mut initial: Vec<u8>, sniff: bool) -> io::Result<()> {
+        let mut client = crate::stats::Counted(client);
         if initial.is_empty() {
             // Wait briefly for the client's first bytes (e.g. TLS ClientHello) so they
             // go out with the protocol header; server-first protocols just wait 50 ms.
@@ -121,8 +134,28 @@ impl Engine {
         // Routing address: sniffed/learned domain for IP destinations (TUN).
         let mut route_addr = dst.clone();
         if sniff {
+            // A browser's ClientHello no longer fits into one segment (post-quantum keys): the site's
+            // name may be in the second one.
+            let until = tokio::time::Instant::now() + Duration::from_millis(200);
+            while let Some(more) = crate::sniff::hello_missing(&initial) {
+                let at = initial.len();
+                initial.resize(at + more, 0);
+                let r = tokio::time::timeout_at(until, client.read(&mut initial[at..])).await;
+                initial.truncate(at + r.as_ref().ok().and_then(|r| r.as_ref().ok()).copied().unwrap_or(0));
+                match r {
+                    Ok(Ok(n)) if n > 0 => {}
+                    Ok(Err(e)) => return Err(e),
+                    _ => break,
+                }
+            }
             if let Some(ip) = dst.ip() {
-                let name = crate::sniff::sniff(&initial).or_else(|| self.dns_map.lookup(ip));
+                let learned = self.dns_map.lookup(ip);
+                let name = match crate::sniff::sniff(&initial) {
+                    // an encrypted ClientHello names only the front door, the same for a million sites
+                    Some(n) if n == "cloudflare-ech.com" => learned.or(Some(n)),
+                    Some(n) => Some(n),
+                    None => learned,
+                };
                 if let Some(n) = name {
                     route_addr = Addr::new(crate::addr::Host::Domain(n), dst.port);
                 }
@@ -141,7 +174,13 @@ impl Engine {
         if tunnelled {
             self.health.attempt();
         }
-        let mut remote = match ob.connect_tcp(target, &initial).await {
+        let mut r = ob.connect_tcp(target, &initial).await;
+        // The app took a site's IPv6 address, but the network under the VPN has only IPv4. It cannot
+        // fall back by itself (for it the connection is already open), so this is done here.
+        if tag == "direct" && r.is_err() && dst.ip().is_some_and(|i| i.is_ipv6()) && route_addr.domain().is_some() {
+            r = ob.connect_tcp(&route_addr, &initial).await;
+        }
+        let mut remote = match r {
             Ok(r) => {
                 if tunnelled {
                     self.health.ok();
@@ -149,13 +188,17 @@ impl Engine {
                 r
             }
             Err(e) => {
-                warn!("tcp {route_addr} via {tag}: {e} ({})", crate::tools::explain(&e));
+                if tag == "block" {
+                    debug!("tcp {route_addr}: blocked");
+                } else {
+                    warn!("tcp {route_addr} via {tag}: {e} ({})", crate::tools::explain(&e));
+                }
                 return Err(e);
             }
         };
-        let r = tokio::io::copy_bidirectional(&mut client, &mut remote).await;
+        tokio::io::copy_bidirectional_with_sizes(&mut client, &mut remote, 16 * 1024, 32 * 1024).await?;
         let _ = client.shutdown().await;
-        r.map(|_| ())
+        Ok(())
     }
 }
 
@@ -163,51 +206,41 @@ impl Engine {
 pub async fn socks_udp_associate(mut ctrl: TcpStream, e: Arc<Engine>) -> io::Result<()> {
     use crate::addr::parse_socks_addr;
     use tokio::net::UdpSocket;
+    use tokio::sync::mpsc;
     let ip = ctrl.local_addr()?.ip();
-    let sock = Arc::new(UdpSocket::bind((ip, 0)).await?);
-    let bound = sock.local_addr()?;
+    let sock = UdpSocket::bind((ip, 0)).await?;
     let mut rep = vec![5, 0, 0];
-    Addr::from_socket(bound).write_socks(&mut rep);
+    Addr::from_socket(sock.local_addr()?).write_socks(&mut rep);
     ctrl.write_all(&rep).await?;
 
-    let mut sessions: HashMap<String, Arc<dyn outbound::PacketConn>> = HashMap::new();
+    let mut flows: HashMap<Addr, mpsc::Sender<Vec<u8>>> = HashMap::new();
     let mut client: Option<std::net::SocketAddr> = None;
     let mut buf = vec![0u8; 65536];
     let mut ctrl_buf = [0u8; 1];
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<(Vec<u8>, Addr)>(64);
-    let mut tasks = Vec::new();
+    let (tx, mut rx) = mpsc::channel::<(Vec<u8>, Addr)>(256);
+    // every flow ends with the association
+    let mut tasks = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             r = ctrl.read(&mut ctrl_buf) => { if matches!(r, Ok(0) | Err(_)) { break; } }
             r = sock.recv_from(&mut buf) => {
-                let (n, from) = r?;
+                // Windows reports here that an earlier answer met a closed port: not the end
+                let Ok((n, from)) = r else { continue };
                 client = Some(from);
                 let p = &buf[..n];
                 if n < 4 || p[2] != 0 { continue; } // fragments not supported
-                let (dst, used) = match parse_socks_addr(&p[3..]) { Ok(x) => x, Err(_) => continue };
-                let payload = &p[3 + used..];
-                let tag = e.router.route(&dst, Network::Udp).await;
-                let key = format!("{tag}|{dst}");
-                let pc = match sessions.get(&key) {
-                    Some(pc) => pc.clone(),
-                    None => {
-                        let ob = e.outbound(&tag)?;
-                        let pc: Arc<dyn outbound::PacketConn> = match ob.connect_udp(&dst).await {
-                            Ok(pc) => Arc::from(pc),
-                            Err(err) => { debug!("udp {dst} via {tag}: {err}"); continue; }
-                        };
-                        let (pc2, tx2) = (pc.clone(), tx.clone());
-                        tasks.push(tokio::spawn(async move {
-                            let mut b = vec![0u8; 65536];
-                            while let Ok((n, from)) = pc2.recv_from(&mut b).await {
-                                if tx2.send((b[..n].to_vec(), from)).await.is_err() { break; }
-                            }
-                        }));
-                        sessions.insert(key, pc.clone());
-                        pc
-                    }
-                };
-                if let Err(err) = pc.send_to(payload, &dst).await { debug!("udp send {dst}: {err}"); }
+                let Ok((dst, used)) = parse_socks_addr(&p[3..]) else { continue };
+                let data = p[3 + used..].to_vec();
+                if let Some(f) = flows.get(&dst).filter(|f| !f.is_closed()) {
+                    let _ = f.try_send(data);
+                    continue;
+                }
+                flows.retain(|_, f| !f.is_closed());
+                if flows.len() >= 256 { continue; }
+                let (ftx, frx) = mpsc::channel(64);
+                let _ = ftx.try_send(data);
+                flows.insert(dst.clone(), ftx);
+                tasks.spawn(socks_udp_flow(dst, frx, tx.clone(), e.clone()));
             }
             Some((data, from)) = rx.recv() => {
                 if let Some(c) = client {
@@ -217,12 +250,60 @@ pub async fn socks_udp_associate(mut ctrl: TcpStream, e: Arc<Engine>) -> io::Res
                     let _ = sock.send_to(&out, c).await;
                 }
             }
+            Some(_) = tasks.join_next() => {}
         }
     }
-    for t in tasks {
-        t.abort();
-    }
     Ok(())
+}
+
+/// One destination of a SOCKS5 UDP association, until it is quiet for a minute.
+async fn socks_udp_flow(dst: Addr, mut rx: tokio::sync::mpsc::Receiver<Vec<u8>>, tx: tokio::sync::mpsc::Sender<(Vec<u8>, Addr)>, e: Arc<Engine>) {
+    const IDLE: Duration = Duration::from_secs(60);
+    let tag = e.router.route(&dst, Network::Udp).await;
+    let Ok(ob) = e.outbound(&tag) else { return };
+    let pc = match ob.connect_udp(&dst).await {
+        Ok(pc) => pc,
+        Err(err) => {
+            debug!("udp {dst} via {tag}: {err}");
+            tokio::time::sleep(Duration::from_secs(3)).await; // swallow what follows, do not dial for each
+            return;
+        }
+    };
+    let last = std::sync::Mutex::new(tokio::time::Instant::now());
+    let touch = || *last.lock().unwrap() = tokio::time::Instant::now();
+    let send = async {
+        while let Some(p) = rx.recv().await {
+            touch();
+            crate::stats::UP.fetch_add(p.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            if let Err(err) = pc.send_to(&p, &dst).await {
+                return debug!("udp send {dst}: {err}");
+            }
+        }
+    };
+    let receive = async {
+        let mut b = vec![0u8; 65535];
+        while let Ok((n, from)) = pc.recv_from(&mut b).await {
+            touch();
+            crate::stats::DOWN.fetch_add(n as u64, std::sync::atomic::Ordering::Relaxed);
+            if tx.send((b[..n].to_vec(), from)).await.is_err() {
+                return;
+            }
+        }
+    };
+    let quiet = async {
+        loop {
+            let at = *last.lock().unwrap() + IDLE;
+            if at <= tokio::time::Instant::now() {
+                return;
+            }
+            tokio::time::sleep_until(at).await;
+        }
+    };
+    tokio::select! {
+        _ = send => {}
+        _ = receive => {}
+        _ = quiet => {}
+    }
 }
 
 /// Starts all inbounds and runs until one fails.
@@ -238,6 +319,9 @@ pub static CURRENT: std::sync::Mutex<Option<(Arc<Engine>, tokio::runtime::Handle
 pub async fn run_engine(engine: Arc<Engine>, cfg: &Config) -> io::Result<()> {
     // server names are looked up afresh for every connection (a server may have moved)
     crate::transport::clear_resolved();
+    if !cfg.dns.system.is_empty() {
+        crate::net::set_dns(cfg.dns.system.clone());
+    }
     *CURRENT.lock().unwrap() = Some((engine.clone(), tokio::runtime::Handle::current()));
     struct Clear;
     impl Drop for Clear {

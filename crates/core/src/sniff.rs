@@ -4,6 +4,19 @@ pub fn sniff(b: &[u8]) -> Option<String> {
     tls_sni(b).or_else(|| http_host(b))
 }
 
+/// How many bytes of the TLS record that starts here are still to come; None if it is all there (or
+/// not TLS at all).
+pub fn hello_missing(b: &[u8]) -> Option<usize> {
+    if b.first() != Some(&22) || b.get(1).is_some_and(|v| *v != 3) {
+        return None;
+    }
+    if b.len() < 5 {
+        return Some(5 - b.len());
+    }
+    let need = 5 + u16::from_be_bytes([b[3], b[4]]) as usize;
+    (need > b.len() && need <= 5 + 16384).then(|| need - b.len())
+}
+
 pub fn tls_sni(b: &[u8]) -> Option<String> {
     // record header
     if b.len() < 5 || b[0] != 22 || b[1] != 3 {
@@ -95,5 +108,10 @@ mod tests {
         let mut rec = vec![22, 3, 1, (ch.len() >> 8) as u8, ch.len() as u8];
         rec.extend_from_slice(&ch);
         assert_eq!(tls_sni(&rec).as_deref(), Some("www.youtube.com"));
+        assert_eq!(hello_missing(&rec), None);
+        assert_eq!(hello_missing(&rec[..1400]), Some(rec.len() - 1400));
+        assert_eq!(hello_missing(&rec[..3]), Some(2));
+        assert_eq!(hello_missing(b"GET / HTTP/1.1"), None);
+        assert_eq!(hello_missing(b""), None);
     }
 }

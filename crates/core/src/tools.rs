@@ -34,27 +34,43 @@ pub fn outbound_from_link(link: &str) -> io::Result<Arc<dyn Outbound>> {
     crate::outbound::build(&c)
 }
 
-/// Human-readable reason for common failures, shown to users.
-pub fn explain(e: &io::Error) -> &'static str {
+/// What kind of failure this is: a word the apps have a sentence for, in the user's language.
+pub fn cause(e: &io::Error) -> &'static str {
     let s = e.to_string().to_ascii_lowercase();
-    if s.contains("reality") {
-        "server key mismatch (REALITY): the config is outdated, update the subscription"
-    } else if s.contains("auth failed") || s.contains("decryption failed") || s.contains("wrong password") {
-        "the server rejected the password or key: update the subscription"
-    } else if s.contains("timed out") || e.kind() == io::ErrorKind::TimedOut {
-        "the server does not answer in time"
-    } else if s.contains("refused") || e.kind() == io::ErrorKind::ConnectionRefused {
-        "the server refused the connection"
-    } else if s.contains("no address") || s.contains("dns") || s.contains("lookup") || e.kind() == io::ErrorKind::NotFound {
-        "could not resolve the server address (DNS)"
-    } else if s.contains("network is unreachable") || s.contains("no route") {
-        "no internet connection"
-    } else if s.contains("tls") || s.contains("certificate") {
-        "TLS handshake with the server failed"
-    } else if s.contains("eof") || s.contains("reset") || e.kind() == io::ErrorKind::UnexpectedEof {
-        "the server closed the connection (blocked or wrong settings)"
+    let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
+    if matches!(e.kind(), io::ErrorKind::NetworkUnreachable | io::ErrorKind::NetworkDown) || has(&["network is unreachable"]) {
+        "offline"
+    } else if has(&["reality", "auth failed", "decryption failed", "wrong password", "bad uuid"]) || e.kind() == io::ErrorKind::PermissionDenied {
+        "keys"
+    } else if has(&["dns lookup", "no address for", "failed to lookup"]) || e.kind() == io::ErrorKind::NotFound {
+        "dns"
+    } else if has(&["timed out"]) || matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::HostUnreachable) {
+        "timeout"
+    } else if has(&["refused"]) || e.kind() == io::ErrorKind::ConnectionRefused {
+        "refused"
+    } else if has(&["certificate", "pinsha256"]) {
+        "certificate"
+    } else if has(&["eof", "reset", "closed", "aborted", "broken pipe"]) || matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset | io::ErrorKind::ConnectionAborted) {
+        "closed"
+    } else if has(&["tls"]) {
+        "tls"
     } else {
-        "connection failed"
+        "other"
+    }
+}
+
+/// The same in plain words, for the log.
+pub fn explain(e: &io::Error) -> &'static str {
+    match cause(e) {
+        "offline" => "no internet connection",
+        "keys" => "the server does not accept this key: update the subscription",
+        "dns" => "could not find the server's address (DNS)",
+        "timeout" => "the server does not answer in time",
+        "refused" => "the server refused the connection",
+        "certificate" => "the server's certificate is not valid",
+        "closed" => "the server closed the connection (blocked, or wrong settings)",
+        "tls" => "TLS handshake with the server failed",
+        _ => "connection failed",
     }
 }
 
@@ -154,4 +170,23 @@ pub async fn upload(ob: &Arc<dyn Outbound>, secs: u64) -> io::Result<f64> {
         return Err(io::Error::new(io::ErrorKind::Other, "speed test: upload failed"));
     }
     Ok(total as f64 * 8.0 / el)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn causes() {
+        let e = |k, t: &str| cause(&io::Error::new(k, t.to_string()));
+        use io::ErrorKind::*;
+        assert_eq!(e(InvalidData, "reality: server verification failed"), "keys");
+        assert_eq!(e(PermissionDenied, "hysteria2: auth failed (status 404)"), "keys");
+        assert_eq!(e(NotFound, "dns lookup of a.example: No address associated with hostname"), "dns");
+        assert_eq!(e(TimedOut, "probe timed out"), "timeout");
+        assert_eq!(e(ConnectionRefused, "Connection refused (os error 111)"), "refused");
+        assert_eq!(e(InvalidData, "invalid peer certificate: UnknownIssuer"), "certificate");
+        assert_eq!(e(UnexpectedEof, "tls: eof during handshake"), "closed");
+        assert_eq!(e(InvalidData, "tls: unsupported cipher 1305"), "tls");
+        assert_eq!(e(NetworkUnreachable, "Network is unreachable (os error 101)"), "offline");
+    }
 }

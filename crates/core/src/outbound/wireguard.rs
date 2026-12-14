@@ -208,12 +208,14 @@ struct Link {
     last_tx: Option<std::time::Instant>,
     errors: u32,
     rebound: std::time::Instant,
+    /// The network it was made on (`net::generation`).
+    network: u64,
 }
 
 impl Link {
     fn new(sock: tokio::net::UdpSocket) -> Self {
         let now = std::time::Instant::now();
-        Link { sock, last_rx: now, last_tx: None, errors: 0, rebound: now }
+        Link { sock, last_rx: now, last_tx: None, errors: 0, rebound: now, network: crate::net::generation() }
     }
     /// Data or a handshake: something the server answers.
     async fn send(&mut self, p: &[u8]) {
@@ -233,6 +235,9 @@ impl Link {
         self.errors = 0;
     }
     fn stuck(&self) -> bool {
+        if self.network != crate::net::generation() && self.rebound.elapsed() > Duration::from_secs(1) {
+            return true;
+        }
         let silent = self.last_tx.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) && self.last_rx.elapsed() > Duration::from_secs(15);
         self.rebound.elapsed() > Duration::from_secs(10) && (self.errors >= 3 || silent)
     }

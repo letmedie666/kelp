@@ -24,6 +24,8 @@ struct Conn {
     send: SendRequest<Bytes>,
     streams: Arc<AtomicUsize>,
     live: Arc<Live>,
+    /// The network it was made on (`net::generation`).
+    network: u64,
 }
 
 /// Quiet this long, a connection is checked with a PING before it gets a new tunnel.
@@ -77,7 +79,13 @@ impl Live {
 /// Shares h2 connections between tunnels.
 pub struct H2Pool {
     base: Arc<BaseDialer>,
-    conn: Mutex<Option<Conn>>,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    conn: Option<Conn>,
+    failed: crate::transport::Failure,
 }
 
 /// Decrements the per-connection stream counter when a tunnel ends; tells the connection's
@@ -91,12 +99,14 @@ impl Drop for StreamGuard {
 
 impl H2Pool {
     pub fn new(base: Arc<BaseDialer>) -> Self {
-        H2Pool { base, conn: Mutex::new(None) }
+        H2Pool { base, slot: Default::default() }
     }
 
     async fn get(&self) -> io::Result<(SendRequest<Bytes>, StreamGuard)> {
-        let mut g = self.conn.lock().await;
-        if let Some(c) = g.as_ref() {
+        let came = std::time::Instant::now();
+        let mut g = self.slot.lock().await;
+        g.failed.since(came)?;
+        if let Some(c) = g.conn.as_ref().filter(|c| c.network == crate::net::generation()) {
             // quiet for a while: make sure the server is still there before adding a tunnel
             if !c.live.dead() && c.streams.load(Ordering::Relaxed) < MAX_STREAMS_PER_CONN && (c.live.idle() < IDLE_CHECK || c.live.check(Duration::from_secs(4)).await) {
                 if let Ok(s) = c.send.clone().ready().await {
@@ -105,10 +115,25 @@ impl H2Pool {
                 }
             }
         }
+        let c = match self.dial().await {
+            Ok(c) => c,
+            Err(e) => return Err(g.failed.set(e)),
+        };
+        let guard = StreamGuard(c.streams.clone(), c.live.clone());
+        let send = c.send.clone();
+        g.conn = Some(c);
+        drop(g);
+        Ok((send.ready().await.map_err(other)?, guard))
+    }
+
+    /// A new connection, already counting the tunnel it was made for.
+    async fn dial(&self) -> io::Result<Conn> {
+        let network = crate::net::generation();
         let io = self.base.dial().await?;
         let (send, mut conn) = h2::client::Builder::new()
-            .initial_window_size(512 << 10)
-            .initial_connection_window_size(2 << 20)
+            // one download must not be held back by the window: 2 MB is 400 Mbit/s at 40 ms
+            .initial_window_size(2 << 20)
+            .initial_connection_window_size(4 << 20)
             .handshake::<_, Bytes>(io)
             .await
             .map_err(other)?;
@@ -131,21 +156,27 @@ impl H2Pool {
         // Keepalive only while tunnels are open and the line is quiet: an idle phone stays asleep.
         let (l3, s3) = (live.clone(), streams.clone());
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(10));
             loop {
-                tick.tick().await;
+                let moved = tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(10)) => false,
+                    // The network changed. If the old one is gone, its tunnels must end now, so that
+                    // the apps connect again; if it still works for a while, they may finish.
+                    _ = crate::net::on_change() => true,
+                };
+                if moved {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
                 if l3.dead() {
                     break;
                 }
-                if s3.load(Ordering::Relaxed) > 0 && l3.idle() >= KEEPALIVE && !l3.check(Duration::from_secs(10)).await {
+                let wait = if moved { Duration::from_secs(3) } else { Duration::from_secs(10) };
+                if s3.load(Ordering::Relaxed) > 0 && (moved || l3.idle() >= KEEPALIVE) && !l3.check(wait).await {
                     log::warn!("h2: no answer from the server, connection dropped (its tunnels reconnect)");
                     break;
                 }
             }
         });
-        *g = Some(Conn { send: send.clone(), streams: streams.clone(), live: live.clone() });
-        let s = send.ready().await.map_err(other)?;
-        Ok((s, StreamGuard(streams, live)))
+        Ok(Conn { send, streams, live, network })
     }
 
     async fn open(&self, req: Request<()>, end: bool) -> io::Result<(ResponseFuture, SendStream<Bytes>, StreamGuard)> {
@@ -178,12 +209,12 @@ enum H2Kind {
 }
 
 impl H2Transport {
-    pub fn new(base: Arc<BaseDialer>, t: &TransportConfig, sni: &str, reality: bool) -> io::Result<Self> {
+    pub fn new(base: Arc<BaseDialer>, t: &TransportConfig, sni: &str, secure: bool, reality: bool) -> io::Result<Self> {
         let authority = if t.host.is_empty() { sni.to_string() } else { t.host.clone() };
         let kind = match t.kind.as_str() {
             "grpc" => {
                 let svc = if t.service_name.is_empty() { t.path.trim_matches('/') } else { t.service_name.as_str() };
-                let path = if svc.starts_with('/') { svc.split('|').next().unwrap_or(svc).to_string() } else { format!("/{svc}/Tun") };
+                let path = if svc.starts_with('/') { svc.split('|').next().unwrap_or(svc).to_string() } else { format!("/{}/Tun", path_escape(svc)) };
                 H2Kind::Grpc { path }
             }
             "xhttp" | "splithttp" => {
@@ -210,7 +241,7 @@ impl H2Transport {
             k => return Err(invalid(format!("not an h2 transport: {k}"))),
         };
         let headers = t.headers.iter().map(|(k, v)| (k.to_ascii_lowercase(), v.clone())).collect();
-        Ok(H2Transport(Arc::new(H2Inner { pool: H2Pool::new(base), authority, scheme: "https", kind, headers })))
+        Ok(H2Transport(Arc::new(H2Inner { pool: H2Pool::new(base), authority, scheme: if secure { "https" } else { "http" }, kind, headers })))
     }
 
 }
@@ -293,6 +324,13 @@ impl H2Transport {
         }
     }
 
+}
+
+/// A service name as one path segment (Go's url.PathEscape, which Xray uses).
+fn path_escape(s: &str) -> String {
+    s.bytes()
+        .map(|c| if c.is_ascii_alphanumeric() || b"-_.~$&+=:@".contains(&c) { (c as char).to_string() } else { format!("%{c:02X}") })
+        .collect()
 }
 
 fn session_id() -> String {
@@ -429,7 +467,7 @@ impl H2Stream {
         msg.advance(1);
         let (l, used) = read_varint(&msg).ok_or_else(|| invalid("grpc: bad varint"))?;
         msg.advance(used);
-        if (l as usize) > msg.len() {
+        if l > msg.len() as u64 {
             return Err(invalid("grpc: short message"));
         }
         Ok(Some(msg.slice(..l as usize)))
@@ -550,5 +588,15 @@ impl Drop for H2Stream {
         if let Some(mut s) = self.send.take() {
             s.send_reset(h2::Reason::CANCEL);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn service_names() {
+        assert_eq!(path_escape("grpc-service.v1"), "grpc-service.v1");
+        assert_eq!(path_escape("a b/c"), "a%20b%2Fc");
     }
 }

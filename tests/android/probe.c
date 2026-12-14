@@ -38,7 +38,7 @@ int main(int c, char **v) {
     static const char q[] = "\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07" "example\x03" "com\x00\x00\x01\x00\x01";
     ssize_t n;
     if (dns) n = send(s, q, sizeof q - 1, 0);
-    else if (tcp) n = send(s, "GET / HTTP/1.0\r\nHost: probe.test\r\n\r\n", 37, 0);
+    else if (tcp) n = send(s, "GET / HTTP/1.0\r\n\r\n", 18, 0);
     else if (big) { memset(buf, 'x', big); n = send(s, buf, big, 0); }
     else n = send(s, "hello", 5, 0);
     if (n < 0) none(strerror(errno));
