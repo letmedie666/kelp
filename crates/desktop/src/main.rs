@@ -299,6 +299,11 @@ impl App {
         p.set_kelp(color(accent));
         p.set_error(color(t[6]));
         ui.set_theme(if s.theme == "rust" { 1 } else { 0 });
+        #[cfg(windows)]
+        {
+            use slint::winit_030::{winit::platform::windows::WindowExtWindows, WinitWindowAccessor};
+            ui.window().with_winit_window(|w| w.set_title_background_color(Some(title_color(&s.theme))));
+        }
         ui.set_accents(std::rc::Rc::new(slint::VecModel::from(ACCENTS.iter().map(|c| color(*c)).collect::<Vec<_>>())).into());
         ui.set_accent_selected(ACCENTS.iter().position(|c| *c == accent).map_or(-1, |i| i as i32));
     }
@@ -1152,10 +1157,19 @@ fn window_height() -> f32 {
     700.0
 }
 
+/// The title bar in the colour of the window (Windows 11; the ones before keep their dark one).
+#[cfg(windows)]
+fn title_color(theme: &str) -> slint::winit_030::winit::platform::windows::Color {
+    let c = THEMES.iter().find(|t| t.0 == theme).unwrap_or(&THEMES[0]).1[0];
+    slint::winit_030::winit::platform::windows::Color::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
 /// Dark like everything in it, also where the system is light; and in the middle of the screen:
 /// Windows by itself puts windows in a cascade, the lower part of ours under the taskbar.
 fn window_look(a: slint::winit_030::winit::window::WindowAttributes) -> slint::winit_030::winit::window::WindowAttributes {
     let a = a.with_theme(Some(slint::winit_030::winit::window::Theme::Dark));
+    #[cfg(windows)]
+    let a = slint::winit_030::winit::platform::windows::WindowAttributesExtWindows::with_title_background_color(a, Some(title_color(&Saved::load().settings.theme)));
     #[cfg(windows)]
     if let Some(([x, y, w, h], scale)) = work_area() {
         // with the frame and the title bar
