@@ -143,39 +143,51 @@ class Store(private val ctx: Context) {
         }
 
     /**
-     * Refreshes every subscription profile. A failed or empty download keeps the old servers,
-     * so a flaky subscription server never wipes the list. Returns true if anything changed.
+     * Refreshes the subscriptions that are due (or just [only] those). A failed or empty download
+     * keeps the old servers, so a flaky subscription server never wipes the list. Returns why each
+     * failed one failed.
      */
-    fun updateAll(olderThanMs: Long = UPDATE_EVERY_MS - 30_000): Boolean {
+    fun updateAll(olderThanMs: Long = UPDATE_EVERY_MS - 30_000, only: Set<String>? = null): Map<String, String> {
         val now = System.currentTimeMillis()
-        // Download outside the lock; apply per profile id so concurrent edits survive.
-        val fresh = profiles().filter { it.url.isNotBlank() && now - it.updated >= olderThanMs }
-            .associate { pr -> pr.id to runCatching { fetch(pr.url) }.getOrNull() }
-        if (fresh.isEmpty()) return false
+        val due = profiles().filter { it.url.isNotBlank() && (only == null || it.id in only) && now - it.updated >= olderThanMs }
+        if (due.isEmpty()) return emptyMap()
+        // Downloads outside the lock, all at once; applied per profile id, so edits made meanwhile survive.
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(due.size.coerceAtMost(4))
+        val got = try {
+            due.map { pr -> pr.id to pool.submit(java.util.concurrent.Callable { runCatching { fetch(pr.url) } }) }.associate { (id, f) -> id to f.get() }
+        } finally {
+            pool.shutdown()
+        }
         var changed = false
         val flipped = mutableListOf<String>()
         edit { list ->
             list.map { pr ->
-                val got = fresh[pr.id]
-                val links = got?.links
+                val f = got[pr.id]?.getOrNull()?.takeIf { it.links.isNotEmpty() } ?: return@map pr
                 // The plan changed (free <-> paid): the profile follows, unless the person named it themselves.
-                val name = got?.title?.takeIf { pr.name in PLAN_NAMES && it in PLAN_NAMES } ?: pr.name
-                when {
-                    !fresh.containsKey(pr.id) -> pr
-                    links.isNullOrEmpty() -> pr // failed or empty download: keep the old servers
-                    links == pr.links && got.info == pr.info && name == pr.name -> pr.copy(updated = now)
-                    else -> {
-                        changed = true
-                        if (got.info.renews != pr.info.renews) flipped += pr.id
-                        pr.copy(name = name, links = links, updated = now, info = got.info)
-                    }
-                }
+                val name = f.title?.takeIf { pr.name in PLAN_NAMES && it in PLAN_NAMES } ?: pr.name
+                if (f.links != pr.links || f.info != pr.info || name != pr.name) changed = true
+                if (f.info.renews != pr.info.renews) flipped += pr.id
+                pr.copy(name = name, links = f.links, updated = now, info = f.info)
             }
         }
-        if (changed) version.value++
+        if (changed || only != null) version.value++
         flipped.forEach { onPlanChange?.invoke(it) }
-        return changed
+        return got.mapNotNull { (id, r) ->
+            when {
+                r.isFailure -> id to reason(r.exceptionOrNull())
+                r.getOrNull()?.links.isNullOrEmpty() -> id to t(R.string.err_no_servers)
+                else -> null
+            }
+        }.toMap()
     }
+
+    /** The VPN is meant to be on: after the system killed the app, the service goes on by itself. */
+    var wanted: Boolean
+        get() = p.getBoolean("wanted", false)
+        set(v) = p.edit().putBoolean("wanted", v).apply()
+
+    /** The server to connect to: the picked one, or the first there is. */
+    fun server(): Server? = profiles().let { l -> l.resolve(pick)?.second ?: l.firstNotNullOfOrNull { it.servers.firstOrNull() } }
 
     /** The free plan is fetched by itself once; after that only by the button. */
     var freeTaken: Boolean
@@ -199,14 +211,15 @@ class Store(private val ctx: Context) {
                 .putString("theme", s.theme).putLong("accent", s.accent).putBoolean("verbose", s.verbose).apply()
         }
 
-    fun config(link: String, s: Settings): String {
+    /** The engine's configuration. [socks]: where olcRTC listens, for its links; [dns]: the network's own servers. */
+    fun config(link: String, s: Settings, socks: Socks?, dns: List<String>): String {
         val presets = JSONArray().put("private-direct")
         if (s.ruDirect) presets.put("ru-direct")
         return JSONObject()
             .put("log_level", if (s.verbose) "debug" else "info")
-            .put("inbounds", JSONArray().put(JSONObject().put("type", "tun").put("mtu", 1500)))
+            .put("inbounds", JSONArray().put(JSONObject().put("type", "tun").put("mtu", MTU)))
             .put("outbounds", JSONArray().put(
-                if (link.startsWith("olcrtc://")) olcSocks().let { (port, user, pass) -> JSONObject().put("tag", "proxy").put("type", "socks").put("server", "127.0.0.1").put("port", port).put("username", user).put("password", pass) }
+                if (socks != null) JSONObject().put("tag", "proxy").put("type", "socks").put("server", "127.0.0.1").put("port", socks.port).put("username", socks.user).put("password", socks.pass)
                 else JSONObject().put("tag", "proxy").put("link", link)
             ))
             .put(
@@ -215,7 +228,7 @@ class Store(private val ctx: Context) {
                     .put("final", "proxy")
                     .put("rules_dir", File(ctx.filesDir, "rules").absolutePath)
             )
-            .put("dns", JSONObject().put("remote", s.dns.ifBlank { "1.1.1.1" }).put("direct", "77.88.8.8"))
+            .put("dns", JSONObject().put("remote", s.dns.ifBlank { "1.1.1.1" }).put("direct", "77.88.8.8").put("system", JSONArray(dns)))
             .toString()
     }
 
@@ -237,15 +250,8 @@ class Store(private val ctx: Context) {
 
     companion object {
         const val UPDATE_EVERY_MS = 10 * 60_000L
-        /**
-         * olcRTC's local SOCKS port, fresh for every connect: a random port with a random
-         * login, so other apps on the phone cannot use it to find or reach the VPN exit.
-         */
-        fun olcSocks(): Triple<Int, String, String> {
-            val rnd = java.security.SecureRandom()
-            fun token() = ByteArray(12).also { rnd.nextBytes(it) }.joinToString("") { "%02x".format(it) }
-            return Triple(20000 + rnd.nextInt(40000), token(), token())
-        }
+        /** Larger than Ethernet's on purpose: the packets never leave the phone, and fewer of them save battery. */
+        const val MTU = 9000
         private val PLAN_NAMES = setOf("BOURBON VPN", "BOURBON VPN FREE")
         private val LOCK = Any()
         /** A profile went from free to paid or back (its keys are different now); set by the running VPN. */
@@ -284,6 +290,15 @@ class Store(private val ctx: Context) {
                 "wireguard", "wg" -> "WireGuard"
                 else -> s
             }
+        }
+
+        /** A download error in the user's language. */
+        fun reason(e: Throwable?): String = when (e) {
+            is java.net.UnknownHostException, is java.net.ConnectException, is java.net.NoRouteToHostException -> t(R.string.err_no_net)
+            is java.net.SocketTimeoutException -> t(R.string.err_slow)
+            is javax.net.ssl.SSLException -> t(R.string.err_tls)
+            is java.net.MalformedURLException -> t(R.string.err_bad_link)
+            else -> e?.message ?: t(R.string.err_no_net)
         }
 
         /** Raw text or base64 subscription body -> supported links. */

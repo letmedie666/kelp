@@ -251,19 +251,47 @@ fn mark(buf: &mut [u8], reserved: Option<[u8; 3]>) {
     }
 }
 
+/// Decrypts one packet from the server: its contents go to the stack, answers of the protocol
+/// itself (handshakes, cookies) to `to_send`.
+fn open(inner: &Inner, packet: &[u8], out: &mut [u8], to_send: &mut Vec<Vec<u8>>) {
+    let mut t = inner.tunn.lock().unwrap();
+    let mut src = packet;
+    loop {
+        match t.decapsulate(None, src, out) {
+            TunnResult::WriteToNetwork(p) => {
+                mark(p, inner.reserved);
+                to_send.push(p.to_vec());
+                src = &[]; // more may be queued behind a handshake
+            }
+            TunnResult::WriteToTunnelV4(p, _) | TunnResult::WriteToTunnelV6(p, _) => {
+                inner.net.lock().unwrap().dev.rx.push_back(p.to_vec());
+                return;
+            }
+            _ => return,
+        }
+    }
+}
+
 async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
     let mut link = Link::new(sock);
     let mut rbuf = vec![0u8; 65536];
     let mut out = vec![0u8; 65536 + 32];
     let mut timer = tokio::time::interval(Duration::from_millis(250));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // kick off the handshake
-    {
+    // Kick off the handshake. Waits until the socket can send: a fresh one says "not now" to
+    // `try_send`, and the next attempt would come only five seconds later.
+    let hello = {
         let mut t = inner.tunn.lock().unwrap();
-        if let TunnResult::WriteToNetwork(p) = t.format_handshake_initiation(&mut out, false) {
-            mark(p, inner.reserved);
-            let _ = link.sock.try_send(p);
+        match t.format_handshake_initiation(&mut out, false) {
+            TunnResult::WriteToNetwork(p) => {
+                mark(p, inner.reserved);
+                Some(p.to_vec())
+            }
+            _ => None,
         }
+    };
+    if let Some(p) = hello {
+        link.send(&p).await;
     }
     loop {
         // flush packets produced by the stack
@@ -291,34 +319,22 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
         };
         tokio::select! {
             r = link.sock.recv(&mut rbuf) => {
-                let Ok(n) = r else {
+                let Ok(mut n) = r else {
                     link.errors += 1;
                     tokio::time::sleep(Duration::from_millis(100)).await;
                     continue;
                 };
                 link.got();
-                if inner.reserved.is_some() && n > 4 {
-                    rbuf[1..4].fill(0);
-                }
+                // everything that has arrived by now in one go: the stack is asked once, not per packet
                 let mut to_send = Vec::new();
-                {
-                    let mut t = inner.tunn.lock().unwrap();
-                    let mut first = true;
-                    loop {
-                        let src: &[u8] = if first { &rbuf[..n] } else { &[] };
-                        match t.decapsulate(None, src, &mut out) {
-                            TunnResult::WriteToNetwork(p) => {
-                                mark(p, inner.reserved);
-                                to_send.push(p.to_vec());
-                                first = false;
-                                continue;
-                            }
-                            TunnResult::WriteToTunnelV4(p, _) | TunnResult::WriteToTunnelV6(p, _) => {
-                                inner.net.lock().unwrap().dev.rx.push_back(p.to_vec());
-                            }
-                            _ => {}
-                        }
-                        break;
+                for _ in 0..128 {
+                    if inner.reserved.is_some() && n > 4 {
+                        rbuf[1..4].fill(0);
+                    }
+                    open(&inner, &rbuf[..n], &mut out, &mut to_send);
+                    match link.sock.try_recv(&mut rbuf) {
+                        Ok(m) => n = m,
+                        Err(_) => break,
                     }
                 }
                 for p in to_send {
@@ -329,7 +345,11 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
             _ = inner.notify.notified() => {
                 inner.net.lock().unwrap().poll();
             }
-            _ = tokio::time::sleep(delay.min(Duration::from_millis(250))) => {
+            // a timer waits for at least a tick (15 ms on Windows) even when asked for nothing
+            _ = tokio::task::yield_now(), if delay.is_zero() => {
+                inner.net.lock().unwrap().poll();
+            }
+            _ = tokio::time::sleep(delay.min(Duration::from_millis(250))), if !delay.is_zero() => {
                 inner.net.lock().unwrap().poll();
             }
             _ = timer.tick() => {

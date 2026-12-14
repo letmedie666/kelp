@@ -337,7 +337,13 @@ def main():
             k = f"{k}:{user16}"
         sb.append(i)
         cases.append(Case(name, f"ss://{m}:{quote(k, safe='')}@127.0.0.1:{p}#t"))
-    json.dump({"log": {"level": "warn"}, "inbounds": sb, "outbounds": [{"type": "direct"}]}, open(f"{DIR}/sb.json", "w"))
+    p = next(ports)
+    wg3 = re.findall(r"[A-Za-z0-9+/]{43}=", run(XRAY, "wg").stdout)
+    peer = {"type": "wireguard", "tag": "wg", "system": False, "mtu": 1420, "address": ["10.7.0.1/24"], "private_key": wg3[0], "listen_port": p,
+            "peers": [{"public_key": wg2[1], "allowed_ips": ["10.7.0.2/32"]}]}
+    cases.append(Case("wireguard sing-box", f"wireguard://{quote(wg2[0], safe='')}@127.0.0.1:{p}?publickey={quote(wg3[1], safe='')}&address=10.7.0.2/32&mtu=1420#t", sizes=(1, 1200), hosts=("198.51.100.10",)))
+    here = [{"ip_cidr": ["198.51.100.10/32"], "action": "route", "outbound": "direct", "override_address": "127.0.0.1"}]
+    json.dump({"log": {"level": "warn"}, "endpoints": [peer], "inbounds": sb, "outbounds": [{"type": "direct", "tag": "direct"}], "route": {"rules": here}}, open(f"{DIR}/sb.json", "w"))
     start("sing-box", SB, "run", "-c", f"{DIR}/sb.json")
 
     # Hysteria's own server

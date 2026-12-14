@@ -130,6 +130,10 @@ fn std_udp(v6: bool, bind: bool) -> io::Result<std::net::UdpSocket> {
     if bind {
         bind_if(&s, v6)?;
     }
+    // Packets come in bursts; the default (64 KB on Windows) loses the tail of each, and one lost
+    // packet costs a tunnel far more than the memory. The system cuts this to what it allows.
+    let _ = s.set_recv_buffer_size(4 << 20);
+    let _ = s.set_send_buffer_size(1 << 20);
     let any: SocketAddr = if v6 { "[::]:0".parse().unwrap() } else { "0.0.0.0:0".parse().unwrap() };
     s.bind(&any.into())?;
     s.set_nonblocking(true)?;
