@@ -5,3 +5,4 @@ apps/android/gradlew text eol=lf
 *.aar binary
 *.jar binary
 *.ico binary
+*.txt text eol=lf
