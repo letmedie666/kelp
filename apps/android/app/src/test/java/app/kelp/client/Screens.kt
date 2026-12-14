@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.ui.Modifier
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -47,7 +48,7 @@ open class Screens {
     fun fake() {
         Engine.linkName = { l -> android.net.Uri.decode(l.substringAfter('#', "server")) }
         Engine.stats = { longArrayOf(52_000_000, 1_830_000_000, 100, 48) }
-        Engine.logs = { "15:02:11 INFO engine started\n15:02:11 INFO tun 172.19.0.1/30 mtu 1500\n15:02:12 INFO proxy: grpc+reality 1.2.3.4:443 ok, 212 ms\n15:02:14 INFO dns: remote 1.1.1.1 via proxy" }
+        Engine.logs = { "15:02:11 server: proxy (vless 1.2.3.4:443 grpc reality)\n15:02:11 routing: private-direct, ru-direct\n15:02:11 server check ok\n15:02:12 tun inbound up (mtu 9000)\n15:07:40 network changed: new connections from here on\n15:09:02 WARN: tcp example.com:443 via proxy: connect timed out (the server does not answer in time)" }
         K.apply(theme, 0)
     }
 
@@ -59,10 +60,11 @@ open class Screens {
             is ScreensSmall -> "small_"
             is ScreensRust -> "rust_ru_"
             is ScreensRu -> "ru_"
+            is ScreensTall -> "tall_"
             else -> ""
         }
         captureRoboImage("build/shots/$prefix$name.png") {
-            CompositionLocalProvider(LocalInspectionMode provides true) {
+            CompositionLocalProvider(LocalInspectionMode provides true, LocalIndication provides Press) {
                 Column(Modifier.fillMaxSize().background(K.Deep)) {
                     Box(Modifier.weight(1f)) { content() }
                     if (tab != null) BottomBar(tab) {}
@@ -76,15 +78,16 @@ open class Screens {
 
     @Test fun homeOff() = home("home_off", VpnState.Off)
     @Test fun homeConnecting() = home("home_connecting", VpnState.Connecting, live = Live(stage = 40))
-    @Test fun homeOn() = home("home_on", VpnState.On(System.currentTimeMillis() - 3_723_000), live = Live(100, 48, 52_000_000, 1_830_000_000, 1_150_000.0, 24_600_000.0))
-    @Test fun homeFailed() = home("home_failed", VpnState.Failed("server check failed: no connection"))
-    @Test fun homeFailedLong() = home("home_failed_long", VpnState.Failed("tls handshake: received fatal alert: HandshakeFailure while talking to 1.2.3.4:443 (sni www.example.com), check the link"))
+    @Test fun homeOn() = home("home_on", VpnState.On(System.currentTimeMillis() - 3_723_000), live = Live(100, 52_000_000, 1_830_000_000, 1_150_000.0, 24_600_000.0))
+    @Test fun homeWaiting() = home("home_waiting", VpnState.Waiting)
+    @Test fun homeFailed() = home("home_failed", VpnState.Failed("server check failed [timeout]: probe timed out"))
+    @Test fun homeFailedLong() = home("home_failed_long", VpnState.Failed("server check failed [closed]: tls: eof during handshake"))
     @Test fun homePlanOut() = home("home_plan_out", VpnState.Off, out)
     @Test fun homeEmpty() = home("home_empty", VpnState.Off, null)
     @Test fun homeClaiming() = home("home_claiming", VpnState.Off, null, claiming = true)
 
     @Test fun profiles() = shot("profiles", Tab.Profiles) {
-        Profiles(all, Pick("p1", 0, server.name), setOf("p3"), mapOf("p2" to t(R.string.err_update, "timeout")), {}, { all }, {}, false, null, {})
+        Profiles(all, Pick("p1", 0, server.name), setOf("p3"), mapOf("p2" to t(R.string.err_slow)), {}, { all }, {}, false, null, {})
     }
     /** Only the free plan: the screen people see after the first start. */
     @Test fun profilesOne() = shot("profiles_one", Tab.Profiles) {
@@ -96,11 +99,11 @@ open class Screens {
     }
     @Test fun edit() = shot("edit") { ProfileEdit(free, "", null, false, { _, _ -> }, {}, {}) }
     @Test fun editNew() = shot("edit_new") { ProfileEdit(null, "", "Не нашёл серверов, которые Kelp умеет открывать.", false, { _, _ -> }, {}, {}) }
-    @Test fun settings() = shot("settings", Tab.Settings) { SettingsScreen(Settings(), {}, {}, {}, {}, "0.6.8") }
+    @Test fun settings() = shot("settings", Tab.Settings) { SettingsScreen(Settings(), {}, {}, {}, {}, "0.8.0", "0.8.1") }
     @Test fun dns() = shot("dns") { DnsScreen("1.1.1.1", {}, {}) }
     @Test fun dnsCustom() = shot("dns_custom") { DnsScreen("76.76.2.0", {}, {}) }
     @Test fun apps() = shot("apps") { AppsScreen(emptySet(), {}, {}, true) }
-    @Test fun log() = shot("log") { LogScreen({}, {}) }
+    @Test fun log() = shot("log") { LogScreen(false, {}, {}, {}) }
 
     @Test fun rustHomeOn() {
         K.apply("rust", 0)
@@ -121,3 +124,7 @@ class ScreensRust : Screens() {
 /** The green theme in Russian: the screenshots for the README and the download page. */
 @Config(sdk = [34], qualifiers = "ru-w393dp-h851dp-xxhdpi")
 class ScreensRu : Screens()
+
+/** Long pages whole, without scrolling. */
+@Config(sdk = [34], qualifiers = "ru-w393dp-h1400dp-xhdpi")
+class ScreensTall : Screens()

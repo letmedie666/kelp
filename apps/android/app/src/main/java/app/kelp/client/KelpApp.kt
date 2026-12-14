@@ -16,3 +16,6 @@ class KelpApp : Application() {
 
 /** Localized string (values/ = English, values-ru/ = Russian). */
 fun t(id: Int, vararg args: Any): String = KelpApp.ctx.getString(id, *args)
+
+/** "1 server", "2 servers": the form that fits the number. */
+fun tn(id: Int, n: Int): String = KelpApp.ctx.resources.getQuantityString(id, n, n)

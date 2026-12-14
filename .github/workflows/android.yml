@@ -80,7 +80,18 @@ jobs:
           ./sb check -c sb.json
           ENC=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$KEY")
           echo "ss://2022-blake3-aes-128-gcm:$ENC@10.0.2.2:8388#CI-test" > link.txt
-          nohup ./sb run -c sb.json > sb.log 2>&1 &
+          # the test stops and starts the server through two files
+          cat > serve.sh <<'SH'
+          rm -f sb.stop sb.start
+          while true; do
+            ./sb run -c sb.json >> sb.log 2>&1 & P=$!
+            until [ -e sb.stop ]; do sleep 0.3; done
+            kill $P; rm -f sb.stop
+            until [ -e sb.start ]; do sleep 0.3; done
+            rm -f sb.start
+          done
+          SH
+          nohup bash serve.sh > /dev/null 2>&1 &
           nohup python3 tests/android/servers.py link.txt > servers.log 2>&1 &
       - name: Emulator
         uses: reactivecircus/android-emulator-runner@v2

@@ -20,7 +20,7 @@ static void none(const char *why) {
 int main(int c, char **v) {
     if (c < 4) return 2;
     int tcp = !strcmp(v[1], "tcp"), dns = !strcmp(v[1], "dns");
-    size_t big = !strncmp(v[1], "big", 3) ? 3000 : 0; // a datagram larger than the MTU
+    size_t big = !strcmp(v[1], "big") ? 20000 : 0; // a datagram larger than any MTU
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(atoi(v[3]))};
     inet_pton(AF_INET, v[2], &a.sin_addr);
     int s = socket(AF_INET, tcp ? SOCK_STREAM : SOCK_DGRAM, 0);
@@ -34,7 +34,7 @@ int main(int c, char **v) {
     socklen_t l = sizeof e;
     getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &l);
     if (e) none(strerror(e));
-    static char buf[4096];
+    static char buf[32768];
     static const char q[] = "\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07" "example\x03" "com\x00\x00\x01\x00\x01";
     ssize_t n;
     if (dns) n = send(s, q, sizeof q - 1, 0);

@@ -1,7 +1,9 @@
 """Drives a real Android (the emulator in CI): installs Kelp, connects it to a test server on the
-runner and checks what an app inside the VPN, and an app excluded from it, can reach.
+runner and checks what an app inside the VPN, and an app excluded from it, can reach; then breaks
+things: the network, the app's process, the server.
 
-usage: run.py <apk> <link> <out dir>     adb must see exactly one device with root"""
+usage: run.py <apk> <link> <out dir>     adb must see exactly one device with root.
+The server is stopped and started through the files "sb.stop" and "sb.start" (see android.yml)."""
 import json, os, re, subprocess, sys, time
 from xml.sax.saxutils import escape
 
@@ -33,8 +35,8 @@ def as_shell(cmd, timeout=30):
 
 
 def report(name, ok, got=""):
-    results.append(ok)
-    print(("PASS  " if ok else "FAIL  ") + name + (f"   [{got}]" if got else ""), flush=True)
+    results.append(bool(ok))
+    print(("PASS  " if ok else "FAIL  ") + name + (f"   [{got}]" if got != "" else ""), flush=True)
 
 
 def shot(name):
@@ -46,7 +48,7 @@ def prefs(bypass=(), links=(LINK,), **extra):
     """The app's saved state: one profile, no free plan request, the given exclusions."""
     prof = [{"id": "ci", "name": "CI", "url": "", "links": list(links), "updated": 0}]
     kv = {"profiles": json.dumps(prof), "pick_profile": "ci", "pick_name": "", "dns": "1.1.1.1", "theme": "kelp"} | {k: v for k, v in extra.items() if isinstance(v, str)}
-    fl = {"free_taken": True, "ru_direct": False, "ipv6": True, "auto_update": False, "verbose": True} | {k: v for k, v in extra.items() if isinstance(v, bool)}
+    fl = {"free_taken": True, "ru_direct": False, "ipv6": True, "auto_update": False, "verbose": True, "asked_notifications": True} | {k: v for k, v in extra.items() if isinstance(v, bool)}
     x = "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
     x += "".join(f'<string name="{k}">{escape(v)}</string>\n' for k, v in kv.items())
     x += "".join(f'<boolean name="{k}" value="{str(v).lower()}" />\n' for k, v in fl.items())
@@ -61,6 +63,7 @@ def prefs(bypass=(), links=(LINK,), **extra):
 
 def nodes(again=False):
     """(text or description, clickable, bounds) of what is on the screen."""
+    x = ""
     for _ in range(4):
         sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", timeout=40)
         x = sh("cat /sdcard/ui.xml")
@@ -114,6 +117,16 @@ def up():
     return "inet " in sh("ip -4 addr show dev tun0 2>/dev/null")
 
 
+def until(cond, limit):
+    """Seconds until `cond` holds (None: never)."""
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        if cond():
+            return round(time.time() - t0, 1)
+        time.sleep(0.4)
+    return None
+
+
 def connect():
     b = big_button()
     if not b:
@@ -121,11 +134,8 @@ def connect():
         print("no connect button:", nodes()[:12])
         return None
     tap(b)
-    for _ in range(40):
-        time.sleep(0.5)
-        if up():
-            break
-    time.sleep(4)  # the server check runs after the interface appears
+    until(up, 20)
+    time.sleep(1)
     return b
 
 
@@ -134,14 +144,13 @@ def probe(kind, dev="", ip=FAR, port=None):
     return as_shell(f"/data/local/tmp/probe {kind} {ip} {port} {dev}")
 
 
-def recover(kind="tcp", limit=90):
-    """Seconds until traffic flows through the VPN again (None: never)."""
-    t0 = time.time()
-    while time.time() - t0 < limit:
-        if "TUNNEL" in probe(kind):
-            return round(time.time() - t0, 1)
-        time.sleep(0.5)
-    return None
+def works():
+    return "TUNNEL" in probe("tcp")
+
+
+def server(on):
+    open("sb.start" if on else "sb.stop", "w").close()
+    time.sleep(2)
 
 
 def main():
@@ -156,6 +165,7 @@ def main():
     sh(f"appops set {PKG} ACTIVATE_VPN allow")
     sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
     sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+    sh("svc data enable; svc power stayon true")
     time.sleep(15)  # the launcher and the rest settle
     print("without VPN:", probe("tcp"), flush=True)
 
@@ -169,19 +179,63 @@ def main():
     r = probe("tcp"); report("TCP goes through the VPN", "TUNNEL" in r, r)
     r = probe("udp"); report("UDP goes through the VPN", "TUNNEL" in r, r)
     r = probe("dns", ip="172.19.0.2"); report("DNS is answered", "ANSWER" in r, r)
-    r = probe("big"); report("UDP larger than the MTU arrives whole", "TUNNEL 3000" in r, r)
+    r = probe("big"); report("UDP larger than the MTU arrives whole", "TUNNEL 20000" in r, r)
     time.sleep(2)
     r = probe("tcp"); report("the VPN survives it", up() and "TUNNEL" in r, r)
+    vpn = next((l for l in sh("dumpsys connectivity").splitlines() if "VPN CONNECTED" in l or ("VPN" in l and "NOT_METERED" in l)), "")
+    report("Wi-Fi under the VPN does not count as metered", "NOT_METERED" in vpn, "" if "NOT_METERED" in vpn else vpn[:300])
     if not up() and b:
         tap(b)
         time.sleep(6)
 
     print("== network switch (Wi-Fi off, then on)", flush=True)
-    sh("svc data enable; svc wifi disable")
-    s = recover(); report("traffic is back after Wi-Fi goes away", s is not None and s < 15, f"{s} s")
+    sh("svc wifi disable")
+    s = until(works, 60); report("traffic is back after Wi-Fi goes away", s is not None and s < 15, f"{s} s")
     sh("svc wifi enable")
     time.sleep(8)
-    s = recover(); report("traffic is back after Wi-Fi returns", s is not None and s < 15, f"{s} s")
+    s = until(works, 60); report("traffic is back after Wi-Fi returns", s is not None and s < 15, f"{s} s")
+
+    print("== the app's process is killed", flush=True)
+    sh("input keyevent KEYCODE_HOME")
+    old = sh(f"pidof {PKG}")
+    sh(f"kill -9 {old}")
+    s = until(lambda: sh(f"pidof {PKG}") not in ("", old) and up() and works(), 60)
+    report("the VPN comes back by itself", s is not None, f"{s} s")
+
+    print("== the quick settings button", flush=True)
+    sh(f"cmd statusbar add-tile {PKG}/.KelpTile; cmd statusbar expand-settings")
+    time.sleep(3)
+    shot("tile_on")
+    sh(f"cmd statusbar click-tile {PKG}/.KelpTile")
+    s = until(lambda: not up(), 15); report("turns the VPN off", s is not None, f"{s} s")
+    time.sleep(2)
+    sh(f"cmd statusbar click-tile {PKG}/.KelpTile")
+    s = until(lambda: up() and works(), 20); report("turns it on", s is not None, f"{s} s")
+    sh("cmd statusbar collapse")
+
+    print("== the server dies", flush=True)
+    server(False)
+    probe("tcp")  # something has to notice
+    s = until(lambda: not up(), 120); report("the VPN gives up, the phone is online again", s is not None and s > 20, f"{s} s")
+    time.sleep(2)
+    note = sh(f"dumpsys notification --noredact | grep -A 40 'pkg={PKG}' | grep -iE 'android.title=|android.text=' | head -6")
+    report("and says so", "VPN" in note, " ".join(note.split())[:200])
+    sh("cmd statusbar expand-notifications")
+    time.sleep(2)
+    shot("alert")
+    sh("cmd statusbar collapse")
+    open_app()
+    shot("home_lost")
+    b = big_button()
+    if b:
+        tap(b)
+        time.sleep(4)
+        report("a dead server never takes the phone offline", not up())
+        shot("home_connecting")
+        s = until(lambda: any("not answer" in t or "refused" in t for t, _, _ in nodes()), 40)
+        report("the screen says what is wrong", s is not None)
+        shot("home_failed")
+    server(True)
 
     print("== this uid excluded from the VPN", flush=True)
     prefs(bypass=["com.android.shell"])
@@ -193,6 +247,7 @@ def main():
         r = probe(kind, "tun0"); report(f"an excluded app cannot use tun0: {kind}", "TUNNEL" not in r, r)
     r = probe("dns", "tun0", ip="172.19.0.2"); report("an excluded app cannot use tun0: dns", "ANSWER" not in r, r)
     r = probe("dns", "tun0", ip="8.8.8.8"); report("an excluded app cannot use tun0: dns 8.8.8.8", "ANSWER" not in r, r)
+    report("the VPN is still up after all that", up())
 
     print("== screens", flush=True)
     for lang, tabs in (("ru-RU", ("Профили", "Настройки", "Главная")), ("en-US", ("Profiles", "Settings", "Home"))):
@@ -202,11 +257,18 @@ def main():
         for t in tabs:
             if tap_text(t):
                 shot(f"{lang[:2]}_{t}")
+                if t in ("Настройки", "Settings"):
+                    for row, back in (("DNS", 1), ("Приложения без VPN", 1)):
+                        if lang == "ru-RU" and tap_text(row):
+                            time.sleep(2)
+                            shot(f"ru_{row}")
+                            sh("input keyevent KEYCODE_BACK")
+                            time.sleep(1.5)
     sh(f"am force-stop {PKG}")
 
     crash = [l for l in sh("logcat -d -b crash").splitlines() if "kelp" in l.lower()]
     report("no crashes", not crash, "; ".join(crash[:3]))
-    open(f"{OUT}/logcat.txt", "w", encoding="utf-8").write(sh("logcat -d | grep -iE 'kelp|vpn|AndroidRuntime' | tail -400"))
+    open(f"{OUT}/logcat.txt", "w", encoding="utf-8").write(sh("logcat -d | grep -iE 'kelp|vpn|AndroidRuntime' | tail -600"))
     print(f"\n{sum(results)} of {len(results)} passed", flush=True)
     sys.exit(0 if all(results) else 1)
 

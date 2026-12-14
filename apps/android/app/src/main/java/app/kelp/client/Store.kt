@@ -186,6 +186,34 @@ class Store(private val ctx: Context) {
         get() = p.getBoolean("wanted", false)
         set(v) = p.edit().putBoolean("wanted", v).apply()
 
+    var askedNotifications: Boolean
+        get() = p.getBoolean("asked_notifications", false)
+        set(v) = p.edit().putBoolean("asked_notifications", v).apply()
+
+    /**
+     * Looks once a day whether the site has a newer Kelp (it does not come from a store that would
+     * say so). Asks for a small file, sends nothing but the app's version.
+     */
+    fun checkUpdate() {
+        val now = System.currentTimeMillis()
+        if (now - p.getLong("update_checked", 0L) < 20 * 3600_000L) return
+        runCatching {
+            val c = URL(SITE + "version.json").openConnection() as HttpURLConnection
+            c.connectTimeout = 8_000
+            c.readTimeout = 8_000
+            c.setRequestProperty("User-Agent", userAgent)
+            try {
+                val o = JSONObject(c.inputStream.bufferedReader().readText()).getJSONObject("android")
+                p.edit().putLong("update_checked", now).putLong("update_code", o.getLong("code")).putString("update_name", o.getString("name")).apply()
+            } finally {
+                c.disconnect()
+            }
+        }
+    }
+
+    /** The version waiting on the site, if it is newer than this one. */
+    fun update(): String? = p.getString("update_name", null)?.takeIf { p.getLong("update_code", 0L) > appVersion(ctx).second }
+
     /** The server to connect to: the picked one, or the first there is. */
     fun server(): Server? = profiles().let { l -> l.resolve(pick)?.second ?: l.firstNotNullOfOrNull { it.servers.firstOrNull() } }
 
