@@ -59,7 +59,7 @@ def prefs(bypass=(), links=(LINK,), **extra):
     sh(f"mkdir -p {DATA}/shared_prefs && cp /data/local/tmp/prefs.xml {DATA}/shared_prefs/kelp.xml && chown -R {owner} {DATA}/shared_prefs && chmod 660 {DATA}/shared_prefs/kelp.xml && restorecon -R {DATA}/shared_prefs")
 
 
-def nodes():
+def nodes(again=False):
     """(text or description, clickable, bounds) of what is on the screen."""
     for _ in range(4):
         sh("rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml", timeout=40)
@@ -73,6 +73,15 @@ def nodes():
         g = lambda k: (re.search(rf' {k}="([^"]*)"', n) or [None, ""])[1]
         b = [int(v) for v in re.findall(r"\d+", g("bounds"))]
         out.append((g("text") or g("content-desc"), g("clickable") == "true", b))
+    if any("isn't responding" in t or "keeps stopping" in t for t, _, _ in out) and not again:
+        # a slow emulator: the system's own apps stumble, their dialog covers ours
+        print("  (dialog: " + next(t for t, _, _ in out if "isn't" in t or "keeps" in t) + ")", flush=True)
+        for t, c, b in out:
+            if t in ("Wait", "Close app"):
+                tap(b)
+                break
+        time.sleep(2)
+        return nodes(again=True)
     return out
 
 
@@ -146,6 +155,8 @@ def main():
     adb("install", "-r", "-g", APK, timeout=180, check=True)
     sh(f"appops set {PKG} ACTIVATE_VPN allow")
     sh("settings put global window_animation_scale 0; settings put global transition_animation_scale 0")
+    sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+    time.sleep(15)  # the launcher and the rest settle
     print("without VPN:", probe("tcp"), flush=True)
 
     print("== every app in the VPN", flush=True)
