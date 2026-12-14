@@ -88,11 +88,15 @@ fun rememberLive(state: VpnState): Live {
 @Composable
 fun Home(
     state: VpnState, server: Server?, profile: Profile?, claiming: Boolean, ruDirect: Boolean,
-    onRuDirect: (Boolean) -> Unit, onConnect: () -> Unit, onServers: () -> Unit, liveOverride: Live? = null,
+    onRuDirect: (Boolean) -> Unit, onConnect: () -> Unit, onServers: () -> Unit, claimError: String? = null, liveOverride: Live? = null,
 ) {
     val live = liveOverride ?: rememberLive(state)
     // the plan's own trouble first: it explains a failure too
-    val problem = if (state.active) null else profile?.info?.let { planProblem(it) } ?: (state as? VpnState.Failed)?.let { explain(it.reason) }
+    val problem = when {
+        state.active || claiming -> null
+        server == null && claimError != null -> claimError
+        else -> profile?.info?.let { planProblem(it) } ?: (state as? VpnState.Failed)?.let { explain(it.reason) }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = SIDE)) {
         // The dial shrinks on small screens, so the text never slides under the cards.
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -101,7 +105,7 @@ fun Home(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Dial(state, live.stage, minOf(228.dp, h - 190.dp).coerceAtLeast(120.dp), onConnect)
                 Spacer(Modifier.height(if (tight) 14.dp else 26.dp))
-                Status(state, live, server)
+                Status(state, live, server, claiming)
                 Spacer(Modifier.height(if (tight) 10.dp else 20.dp))
                 Below(state is VpnState.On, live, problem)
             }
@@ -201,7 +205,7 @@ private fun stageText(stage: Int, server: Server?): String = t(
 )
 
 @Composable
-private fun Status(state: VpnState, live: Live, server: Server?) {
+private fun Status(state: VpnState, live: Live, server: Server?, claiming: Boolean) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val ping by KelpVpn.ping.collectAsState()
     val owner = LocalLifecycleOwner.current
@@ -215,7 +219,7 @@ private fun Status(state: VpnState, live: Live, server: Server?) {
     }
     val (title, sub) = when (state) {
         is VpnState.On -> t(R.string.state_on) to elapsed(now - state.since) + if (ping >= 0) "  ·  " + t(R.string.ping_ms, ping) else ""
-        VpnState.Connecting -> stageText(live.stage, server) to t(R.string.state_cancel)
+        VpnState.Connecting -> (if (claiming) t(R.string.notif_connecting) else stageText(live.stage, server)) to t(R.string.state_cancel)
         VpnState.Waiting -> t(R.string.state_waiting) to t(R.string.state_waiting_hint)
         VpnState.Stopping -> t(R.string.state_stopping) to ""
         else -> t(R.string.state_off) to t(R.string.state_tap)

@@ -198,10 +198,7 @@ class Store(private val ctx: Context) {
         val now = System.currentTimeMillis()
         if (now - p.getLong("update_checked", 0L) < 20 * 3600_000L) return
         runCatching {
-            val c = URL(SITE + "version.json").openConnection() as HttpURLConnection
-            c.connectTimeout = 8_000
-            c.readTimeout = 8_000
-            c.setRequestProperty("User-Agent", userAgent)
+            val c = dial(SITE + "version.json")
             try {
                 val o = JSONObject(c.inputStream.bufferedReader().readText()).getJSONObject("android")
                 p.edit().putLong("update_checked", now).putLong("update_code", o.getLong("code")).putString("update_name", o.getString("name")).apply()
@@ -343,6 +340,29 @@ class Store(private val ctx: Context) {
         }
 
         /**
+         * An open connection to a site. One can get stuck on the way while the next goes through
+         * another path: so three short tries, not a single long one.
+         */
+        private fun dial(url: String, setup: HttpURLConnection.() -> Unit = {}): HttpURLConnection {
+            var wait = 4_000
+            while (true) {
+                val c = URL(url).openConnection() as HttpURLConnection
+                c.connectTimeout = wait
+                c.readTimeout = 15_000
+                c.setRequestProperty("User-Agent", userAgent)
+                c.setup()
+                try {
+                    c.connect()
+                    return c
+                } catch (e: java.net.SocketTimeoutException) {
+                    c.disconnect()
+                    if (wait >= 10_000) throw e
+                    wait += 3_000
+                }
+            }
+        }
+
+        /**
          * The free plan (10 GB a month) without Telegram or an account. The server gets only a hash
          * of this app's id of the phone: a reinstall finds the same plan and the same counter.
          */
@@ -352,13 +372,11 @@ class Store(private val ctx: Context) {
                 p.getString("install_id", null) ?: newId().also { p.edit().putString("install_id", it).apply() }
             }
             val hash = java.security.MessageDigest.getInstance("SHA-256").digest("kelp:$id".toByteArray()).joinToString("") { "%02x".format(it) }
-            val c = URL("https://cdn.osmiumvps.com/kelp/free").openConnection() as HttpURLConnection
-            c.connectTimeout = 10_000
-            c.readTimeout = 20_000
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("User-Agent", userAgent)
+            val c = dial("https://cdn.osmiumvps.com/kelp/free") {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
             try {
                 c.outputStream.use { it.write(JSONObject().put("device", hash).toString().toByteArray()) }
                 if (c.responseCode == 429) error(t(R.string.free_busy))
@@ -370,10 +388,7 @@ class Store(private val ctx: Context) {
         }
 
         fun fetch(url: String): Fetched {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 10_000
-            c.readTimeout = 15_000
-            c.setRequestProperty("User-Agent", userAgent)
+            val c = dial(url)
             try {
                 if (c.responseCode !in 200..299) error(t(R.string.err_sub_status, c.responseCode))
                 val title = c.getHeaderField("profile-title")?.let { h ->

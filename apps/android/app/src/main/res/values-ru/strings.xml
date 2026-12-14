@@ -105,6 +105,7 @@
     <string name="free_get">Получить 10 ГБ в месяц бесплатно</string>
     <string name="free_loading">Получаю бесплатные 10 ГБ…</string>
     <string name="free_hint">BOURBON VPN, без регистрации</string>
+    <string name="err_free">Бесплатный тариф не загрузился: %s</string>
     <string name="free_busy">сейчас слишком много запросов, попробуйте позже</string>
     <string name="locked_hint">На платной подписке</string>
     <string name="buy_unlimited">Убрать лимит</string>

@@ -31,7 +31,7 @@ pub async fn tcp_dial(addr: &Addr) -> io::Result<(TcpStream, Duration)> {
         // others are waiting behind it: a silent address gets less time
         let limit = if i + 1 < n { Duration::from_secs(3) } else { CONNECT_TIMEOUT };
         let t0 = std::time::Instant::now();
-        let r = tokio::time::timeout(limit, async { crate::sys::tcp_socket(sa)?.connect(*sa).await }).await;
+        let r = tokio::time::timeout(limit, connect(*sa)).await;
         match r {
             Ok(Ok(s)) => {
                 let _ = s.set_nodelay(true);
@@ -43,6 +43,24 @@ pub async fn tcp_dial(addr: &Addr) -> io::Result<(TcpStream, Duration)> {
         resolve_failed(addr, *sa);
     }
     Err(last.unwrap_or_else(|| io::ErrorKind::NotFound.into()))
+}
+
+/// One connection can get stuck on the way (a lost packet, a broken path) while another, from another
+/// port, goes through. So after a second and a half without an answer one more starts beside it.
+async fn connect(sa: std::net::SocketAddr) -> io::Result<TcpStream> {
+    let dial = || async move { crate::sys::tcp_socket(&sa)?.connect(sa).await };
+    let first = dial();
+    tokio::pin!(first);
+    tokio::select! {
+        r = &mut first => return r,
+        _ = tokio::time::sleep(Duration::from_millis(1500)) => {}
+    }
+    let second = dial();
+    tokio::pin!(second);
+    tokio::select! {
+        r = &mut first => if r.is_ok() { r } else { second.await },
+        r = &mut second => if r.is_ok() { r } else { first.await },
+    }
 }
 
 /// A resolved name: its addresses (the first one is used) and when they were looked up.

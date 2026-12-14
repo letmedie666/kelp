@@ -105,6 +105,7 @@
     <string name="free_get">Get 10 GB a month for free</string>
     <string name="free_loading">Getting your free 10 GB…</string>
     <string name="free_hint">BOURBON VPN, no sign-up</string>
+    <string name="err_free">Could not get the free plan: %s</string>
     <string name="free_busy">too many free requests right now, try again later</string>
     <string name="locked_hint">On the paid plan</string>
     <string name="buy_unlimited">Remove the limit</string>

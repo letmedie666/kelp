@@ -155,6 +155,23 @@ def cpu():
     return out
 
 
+def packets():
+    """Packets that went through the VPN interface so far, both ways."""
+    f = sh("grep tun0 /proc/net/dev").split(":")[-1].split()
+    return int(f[1]) + int(f[9]) if len(f) > 9 else 0
+
+
+def wakes():
+    """How often the engine's thread woke up so far."""
+    return sum(int(v) for v in re.findall(r"voluntary_ctxt_switches:\s+(\d+)", sh(f"grep -l kelp-core /proc/$(pidof {PKG})/task/*/comm | sed 's/comm$/status/' | xargs grep -h ^voluntary")))
+
+
+def quiet(on):
+    """Google's apps talk all the time on a fresh phone: without them it is our own appetite that is measured."""
+    for a in ("com.google.android.gms", "com.android.vending", "com.google.android.googlequicksearchbox", "com.google.android.apps.messaging", "com.google.android.youtube", "com.google.android.apps.maps", "com.android.chrome"):
+        sh(f"pm {'disable-user --user 0' if on else 'enable'} {a}")
+
+
 def busy(a, b, sec):
     """Share of one processor between two looks, in percent, and the threads that took it."""
     d = {k: v - a.get(k, 0) for k, v in b.items() if v > a.get(k, 0)}
@@ -202,15 +219,20 @@ def main():
     r = probe("tcp"); report("the VPN survives it", up() and "TUNNEL" in r, r)
     vpn = next((l for l in sh("dumpsys connectivity").splitlines() if "VPN CONNECTED" in l or ("VPN" in l and "NOT_METERED" in l)), "")
     report("Wi-Fi under the VPN does not count as metered", "NOT_METERED" in vpn, "" if "NOT_METERED" in vpn else vpn[:300])
+    direct = sh("/data/local/tmp/probe get 10.0.2.2 9001 wlan0", timeout=60).strip()  # root may go past the VPN
     down, put = probe("get"), probe("put")
-    report("speed: 40 MB down and up", "Mbit" in down and "Mbit" in put, f"{down} down, {put} up")
+    report("speed: 40 MB down and up", "Mbit" in down and "Mbit" in put, f"{down} down, {put} up; the emulator itself {direct}")
     sh("input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP")
     time.sleep(5)
-    c0 = cpu()
+    quiet(True)
+    time.sleep(10)
+    c0, p0, w0 = cpu(), packets(), wakes()
     time.sleep(30)
     used, who = busy(c0, cpu(), 30)
-    conns = sh("cat /proc/net/tcp /proc/net/tcp6 | wc -l")
-    report("idle with the screen off: next to no processor time", used < 1.5, f"{used:.1f} %: {who}; {conns} connections on the phone")
+    pk, wk = (packets() - p0) / 30, (wakes() - w0) / 30
+    report("idle with the screen off: next to no processor time", used < 0.5 + pk / 50,
+           f"{used:.1f} % ({who}), {pk:.1f} packets and {wk:.1f} wake-ups a second")
+    quiet(False)
     mem = re.search(r"TOTAL PSS:\s+(\d+)", sh(f"dumpsys meminfo {PKG}"))
     print(f"      memory {int(mem[1]) // 1024 if mem else '?'} MB", flush=True)
     sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")

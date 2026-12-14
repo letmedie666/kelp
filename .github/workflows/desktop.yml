@@ -12,6 +12,10 @@ on:
         description: "Release tag to attach the files to (empty: only build artifacts)"
         required: false
         default: ""
+      macos:
+        description: "Mac to build on (GitHub runs short of some: macos-latest, macos-15-intel)"
+        required: false
+        default: macos-latest
 
 permissions:
   contents: write
@@ -58,7 +62,7 @@ jobs:
         run: gh release upload "${{ inputs.release || github.ref_name }}" "$PKG" --clobber
 
   macos:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -72,7 +76,9 @@ jobs:
           cargo build --release -p kelp-desktop --target aarch64-apple-darwin
           cargo build --release -p kelp-desktop --target x86_64-apple-darwin
       - name: Screens (drawn without a window, for a look)
-        run: cargo run --release -p kelp-desktop --example shots --features shots --target aarch64-apple-darwin -- shots-macos ru
+        run: |
+          HOST=$(rustc -vV | sed -n 's/^host: //p')
+          cargo run --release -p kelp-desktop --example shots --features shots --target "$HOST" -- shots-macos ru
       - name: App bundle
         run: |
           V=$(grep -m1 '^version' crates/desktop/Cargo.toml | cut -d'"' -f2)

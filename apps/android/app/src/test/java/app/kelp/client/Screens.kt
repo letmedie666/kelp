@@ -73,8 +73,8 @@ open class Screens {
         }
     }
 
-    private fun home(name: String, state: VpnState, profile: Profile? = free, claiming: Boolean = false, live: Live? = null) =
-        shot(name, Tab.Home) { Home(state, profile?.servers?.firstOrNull(), profile, claiming, true, {}, {}, {}, live) }
+    private fun home(name: String, state: VpnState, profile: Profile? = free, claiming: Boolean = false, error: String? = null, live: Live? = null) =
+        shot(name, Tab.Home) { Home(state, profile?.servers?.firstOrNull(), profile, claiming, true, {}, {}, {}, error, live) }
 
     @Test fun homeOff() = home("home_off", VpnState.Off)
     @Test fun homeConnecting() = home("home_connecting", VpnState.Connecting, live = Live(stage = 40))
@@ -85,6 +85,8 @@ open class Screens {
     @Test fun homePlanOut() = home("home_plan_out", VpnState.Off, out)
     @Test fun homeEmpty() = home("home_empty", VpnState.Off, null)
     @Test fun homeClaiming() = home("home_claiming", VpnState.Off, null, claiming = true)
+    @Test fun homeEager() = home("home_eager", VpnState.Connecting, null, claiming = true)
+    @Test fun homeNoPlan() = home("home_no_plan", VpnState.Off, null, error = t(R.string.err_free, t(R.string.err_slow)))
 
     @Test fun profiles() = shot("profiles", Tab.Profiles) {
         Profiles(all, Pick("p1", 0, server.name), setOf("p3"), mapOf("p2" to t(R.string.err_slow)), {}, { all }, {}, false, null, {})
@@ -95,7 +97,7 @@ open class Screens {
     }
     @Test fun profilesEmpty() = shot("profiles_empty", Tab.Profiles) { Profiles(emptyList(), null, emptySet(), emptyMap(), {}, { emptyList() }, {}, false, null, {}) }
     @Test fun profilesEmptyError() = shot("profiles_empty_error", Tab.Profiles) {
-        Profiles(emptyList(), null, emptySet(), emptyMap(), {}, { emptyList() }, {}, false, "Не удалось загрузить: Unable to resolve host \"cdn.osmiumvps.com\"", {})
+        Profiles(emptyList(), null, emptySet(), emptyMap(), {}, { emptyList() }, {}, false, t(R.string.err_free, t(R.string.err_slow)), {})
     }
     @Test fun edit() = shot("edit") { ProfileEdit(free, "", null, false, { _, _ -> }, {}, {}) }
     @Test fun editNew() = shot("edit_new") { ProfileEdit(null, "", "Не нашёл серверов, которые Kelp умеет открывать.", false, { _, _ -> }, {}, {}) }

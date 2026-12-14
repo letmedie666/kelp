@@ -252,6 +252,8 @@ private fun App(store: Store, deepLink: MutableState<String?>, resumed: IntState
     }
     var claiming by remember { mutableStateOf(false) }
     var claimError by remember { mutableStateOf<String?>(null) }
+    /** The big button was pressed before there was anything to connect to: connect as soon as there is. */
+    var eager by remember { mutableStateOf(false) }
     fun claimFree() {
         if (claiming) return
         claiming = true
@@ -268,10 +270,13 @@ private fun App(store: Store, deepLink: MutableState<String?>, resumed: IntState
                         val p = Profile(Store.newId(), got.title ?: "BOURBON VPN", url, got.links, System.currentTimeMillis(), got.info)
                         editProfiles { l -> l + p }
                         if (pick == null) choose(Pick(p.id, 0, p.servers.firstOrNull()?.name.orEmpty()))
+                        // not from the background: the system would show no question about the VPN there
+                        if (eager && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) connect()
                     }
                 }
-                .onFailure { claimError = t(R.string.err_load, Store.reason(it)) }
+                .onFailure { claimError = t(R.string.err_free, Store.reason(it)) }
             claiming = false
+            eager = false
         }
     }
     // Back from the payment in Telegram: what was bought shows up at once, not in ten minutes.
@@ -335,16 +340,22 @@ private fun App(store: Store, deepLink: MutableState<String?>, resumed: IntState
                 Sub.Log -> LogScreen(settings.verbose, { applySettings(settings.copy(verbose = it)) }, ::back, copy)
                 null -> when (at.tab) {
                     Tab.Home -> Home(
-                        state = state, server = current?.second, profile = current?.first, claiming = claiming,
+                        state = if (claiming && eager) VpnState.Connecting else state,
+                        server = current?.second, profile = current?.first, claiming = claiming,
                         ruDirect = settings.ruDirect, onRuDirect = { applySettings(settings.copy(ruDirect = it)) },
                         onConnect = {
                             when {
                                 state.active -> disconnect()
                                 current != null -> connect()
+                                claiming && eager -> eager = false
+                                profiles.isEmpty() && !store.freeTaken -> {
+                                    eager = true
+                                    claimFree() // on its way already, or the last try failed
+                                }
                                 else -> go(Tab.Profiles)
                             }
                         },
-                        onServers = { go(Tab.Profiles) },
+                        onServers = { go(Tab.Profiles) }, claimError = claimError,
                     )
                     Tab.Profiles -> Profiles(
                         profiles = profiles,
