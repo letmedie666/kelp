@@ -114,7 +114,8 @@ def big_button():
 
 
 def up():
-    return "inet " in sh("ip -4 addr show dev tun0 2>/dev/null")
+    # not by name: between two servers the old interface stays until the new one is there, and that is tun1
+    return "172.19.0.1" in sh("ip -4 addr")
 
 
 def until(cond, limit):

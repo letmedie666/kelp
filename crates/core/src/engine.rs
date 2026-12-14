@@ -181,12 +181,7 @@ impl Engine {
             r = ob.connect_tcp(&route_addr, &initial).await;
         }
         let mut remote = match r {
-            Ok(r) => {
-                if tunnelled {
-                    self.health.ok();
-                }
-                r
-            }
+            Ok(r) => crate::health::Heard { stream: r, health: tunnelled.then_some(&self.health) },
             Err(e) => {
                 if tag == "block" {
                     debug!("tcp {route_addr}: blocked");

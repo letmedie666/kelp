@@ -248,6 +248,33 @@ def check(case, port, web, tls, udp):
             ok = list(ex.map(one, range(50)))
         assert all(ok), f"{ok.count(False)} of 50 wrong"
 
+    def paused():
+        # videos on pause and stopped downloads must not hold up the rest; and they go on afterwards
+        asleep = []
+        for _ in range(8):
+            s = socket.socket()
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)
+            s.settimeout(30)
+            s.connect(("127.0.0.1", port))
+            s.sendall(b"\x05\x01\x00")
+            rx(s, 2)
+            h = host.encode()
+            s.sendall(b"\x05\x01\x00\x03" + bytes([len(h)]) + h + struct.pack(">H", web))
+            rx(s, 10)
+            s.sendall(f"GET /?n={len(BLOB)} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+            asleep.append(s)
+        time.sleep(2.5)
+        for _ in range(3):
+            s = socks(port, host, web)
+            s.settimeout(5)
+            assert http_over(s, "GET", "/?n=300000") == BLOB[:300000], "bytes differ"
+        for s in asleep[:2]:
+            r = http.client.HTTPResponse(s)
+            r.begin()
+            assert r.read() == BLOB, "a paused download came back wrong"
+        for s in asleep:
+            s.close()
+
     def proxy():
         # two sites over one browser connection: the second must not land on the first
         for host in case.hosts:
@@ -267,6 +294,7 @@ def check(case, port, web, tls, udp):
             time.sleep(1.5)
             step("while hopping", lambda: http_over(socks(port, host, web), "GET", "/?n=100000") == BLOB[:100000] or 1 / 0)
     step("50 at once", crowd)
+    step("others on pause", paused)
     step("http proxy", proxy)
     if case.udp:
         step("udp", lambda: udp_echo(port, host, udp, case.sizes))

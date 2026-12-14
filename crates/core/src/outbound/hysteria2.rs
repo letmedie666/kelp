@@ -328,8 +328,23 @@ struct Conn {
     /// The network it was made on (`net::generation`).
     network: u64,
     sessions: Sessions,
+    /// Packets that had come in when it was looked at, and when that number last grew.
+    heard: std::sync::Mutex<(u64, std::time::Instant)>,
     _ctrl: quinn::SendStream,
     _ep: quinn::Endpoint,
+}
+
+impl Conn {
+    /// Nothing comes in although something should (there is a keepalive every ten seconds): the
+    /// path is dead, only QUIC does not say so for half a minute.
+    fn silent(&self) -> bool {
+        let n = self.conn.stats().udp_rx.datagrams;
+        let mut g = self.heard.lock().unwrap();
+        if n != g.0 {
+            *g = (n, std::time::Instant::now());
+        }
+        g.1.elapsed() > Duration::from_secs(13)
+    }
 }
 
 impl Drop for Conn {
@@ -366,7 +381,9 @@ impl Hysteria2 {
         tc.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()));
         tc.keep_alive_interval(Some(Duration::from_secs(10)));
         tc.stream_receive_window((2u32 << 20).into());
-        tc.receive_window((6u32 << 20).into());
+        // For all streams together there is no limit: a video on pause keeps what was sent to it, and
+        // with a common limit three of them would stop everything else.
+        tc.receive_window((1u32 << 30).into());
         tc.datagram_receive_buffer_size(Some(256 << 10));
         tc.congestion_controller_factory(Arc::new(quinn::congestion::BbrConfig::default()));
         client.transport_config(Arc::new(tc));
@@ -473,7 +490,8 @@ impl Hysteria2 {
                 }
             }
         });
-        Ok(Conn { conn, network, sessions, _ctrl: ctrl, _ep: ep })
+        let heard = std::sync::Mutex::new((conn.stats().udp_rx.datagrams, std::time::Instant::now()));
+        Ok(Conn { conn, network, sessions, heard, _ctrl: ctrl, _ep: ep })
     }
 
     async fn get_conn(&self) -> io::Result<(quinn::Connection, Sessions)> {
@@ -481,7 +499,7 @@ impl Hysteria2 {
         let mut g = self.slot.lock().await;
         g.failed.since(came)?;
         if let Some(c) = g.conn.as_ref().filter(|c| c.network == crate::net::generation()) {
-            if c.conn.close_reason().is_none() {
+            if c.conn.close_reason().is_none() && !c.silent() {
                 crate::stats::ping(c.conn.rtt());
                 return Ok((c.conn.clone(), c.sessions.clone()));
             }
@@ -491,8 +509,8 @@ impl Hysteria2 {
             Err(e) => return Err(g.failed.set(e)),
         };
         let q = (c.conn.clone(), c.sessions.clone());
-        // The old one was made on another network. Its end closes what still runs on it: that would
-        // hang until QUIC gives up (30 s).
+        // The old one is dead or was made on another network. Its end closes what still runs on it:
+        // that would hang until QUIC gives up (30 s).
         g.conn = Some(c);
         Ok(q)
     }

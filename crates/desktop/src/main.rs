@@ -72,6 +72,8 @@ struct App {
     testing: AtomicBool,
     claiming: AtomicBool,
     claim_error: Mutex<String>,
+    /// "Connect" was pressed before there was anything to connect to: connect as soon as there is.
+    eager: AtomicBool,
     /// After "Remove the limit": subscriptions are checked often, so the payment shows up soon.
     watch_payment_until: Mutex<Option<Instant>>,
     ui: slint::Weak<AppWindow>,
@@ -437,7 +439,9 @@ impl App {
         let me = self.clone();
         let _ = self.ui.upgrade_in_event_loop(move |ui| {
             let stage = stats::STAGE.load(Relaxed) as i32;
+            let eager = me.eager.load(Relaxed) && me.claiming.load(Relaxed);
             let (title, sub, fill, code) = match &st {
+                VState::Off | VState::Failed(_) if eager => (me.tr("Connecting…", "Подключаю…").to_string(), me.tr("Click to cancel", "Нажмите, чтобы отменить").to_string(), 0.1, 1),
                 VState::Off => (me.tr("Not connected", "Не подключено").to_string(), me.tr("Click to connect", "Нажмите, чтобы подключиться").to_string(), 0.0, 0),
                 VState::Failed(_) => (me.tr("Not connected", "Не подключено").to_string(), me.tr("Click to connect", "Нажмите, чтобы подключиться").to_string(), 0.0, 3),
                 VState::Connecting => {
@@ -466,7 +470,10 @@ impl App {
             // the plan's own trouble first (it explains a failure too), then the connection error
             let plan = {
                 let s = me.saved.lock().unwrap();
-                s.current().and_then(|(pi, _)| me.plan_problem(&s.profiles[pi].info))
+                match s.current() {
+                    Some((pi, _)) => me.plan_problem(&s.profiles[pi].info),
+                    None => Some(me.claim_error.lock().unwrap().clone()).filter(|e| !e.is_empty() && !me.claiming.load(Relaxed)),
+                }
             };
             ui.set_problem_text(match (&st, plan) {
                 (VState::On(_), _) => "".into(),
@@ -499,11 +506,23 @@ impl App {
                 self.want(false);
                 self.disconnect()
             }
+            _ if self.claiming.load(Relaxed) && self.eager.swap(false, Relaxed) => self.tick(), // changed their mind
+            _ if self.waits_for_plan() => {
+                self.eager.store(true, Relaxed);
+                self.claim_free(); // on its way already, or the last try failed
+                self.tick();
+            }
             _ => {
                 self.want(true);
                 self.connect()
             }
         }
+    }
+
+    /// Nothing added yet, and the free plan was not taken.
+    fn waits_for_plan(&self) -> bool {
+        let s = self.saved.lock().unwrap();
+        s.profiles.is_empty() && !s.free_taken
     }
 
     /// Remembers whether the VPN should be on: started with the computer, Kelp goes on from there.
@@ -1009,10 +1028,15 @@ impl App {
                     }
                     s.save();
                 }
-                Err(e) => *me.claim_error.lock().unwrap() = format!("{} {e}", me.tr("Could not load:", "Не удалось загрузить:")),
+                Err(e) => *me.claim_error.lock().unwrap() = format!("{} {e}", me.tr("Could not get the free plan:", "Бесплатный тариф не загрузился:")),
             }
             me.claiming.store(false, Relaxed);
+            let go = me.eager.swap(false, Relaxed) && me.saved.lock().unwrap().current().is_some();
             me.refresh();
+            if go {
+                me.want(true);
+                me.connect();
+            }
         });
     }
 
@@ -1267,6 +1291,7 @@ fn main() -> Result<(), slint::PlatformError> {
         testing: AtomicBool::new(false),
         claiming: AtomicBool::new(false),
         claim_error: Mutex::new(String::new()),
+        eager: AtomicBool::new(false),
         watch_payment_until: Mutex::new(None),
         ui: ui.as_weak(),
         tray: Mutex::new(None),

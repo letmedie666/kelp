@@ -5,12 +5,14 @@
 use crate::addr::{Addr, Host};
 use crate::outbound::Outbound;
 use std::io;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 // tokio's clock: the same as std in the app, controllable in tests
 use tokio::time::Instant;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, ReadBuf};
 
 pub const LIMIT: Duration = Duration::from_secs(20);
 /// Server checks that must fail in a row, `RETRY` apart, before giving up.
@@ -52,6 +54,40 @@ impl Health {
             0 => None,
             t => Some(Duration::from_millis(self.now().saturating_sub(t))),
         }
+    }
+}
+
+/// A connection to the server that tells `Health` when something has really come back. That it
+/// opened proves nothing: one more tunnel on a shared connection (HTTP/2, QUIC) opens without a word
+/// from the server.
+pub struct Heard<'a, S> {
+    pub stream: S,
+    pub health: Option<&'a Health>,
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for Heard<'_, S> {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let r = Pin::new(&mut this.stream).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            if let Some(h) = this.health.take() {
+                h.ok();
+            }
+        }
+        r
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for Heard<'_, S> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, b: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.get_mut().stream).poll_write(cx, b)
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().stream).poll_flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().stream).poll_shutdown(cx)
     }
 }
 
@@ -137,7 +173,14 @@ async fn watch(h: &Health, ob: Arc<dyn Outbound>, online: fn() -> bool) -> io::E
                 misses += 1;
                 if misses < MISSES {
                     log::warn!("server check {misses}/{MISSES} failed: {e} ({})", crate::tools::explain(&e));
-                    tokio::time::sleep(RETRY).await;
+                    if misses == 1 {
+                        // Maybe only the connections are dead, not the server (a frozen flow, a server
+                        // that was restarted): the next try makes a new one.
+                        crate::net::renew();
+                        network = crate::net::generation();
+                    } else {
+                        tokio::time::sleep(RETRY).await;
+                    }
                     continue;
                 }
                 let secs = h.failing_for().unwrap_or(f).as_secs();

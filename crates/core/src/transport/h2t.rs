@@ -32,47 +32,157 @@ struct Conn {
 const IDLE_CHECK: Duration = Duration::from_secs(30);
 /// With tunnels open, a PING goes out when nothing came in for this long.
 const KEEPALIVE: Duration = Duration::from_secs(25);
+/// Something was sent and nothing at all came back for this long: PING.
+const ANSWER: Duration = Duration::from_secs(6);
 
 /// A connection's pulse. A TCP link the NAT or the server dropped without a word (phone asleep,
 /// network switch, a "frozen" flow, a rebooted VPS) still looks open to h2, and every tunnel put
-/// on it would hang for many minutes. A PING that gets no PONG closes it, and the next tunnel
-/// dials a fresh one.
+/// on it would hang for many minutes. A PING without any sign of life after it closes the
+/// connection, and the next tunnel dials a fresh one.
 struct Live {
     t0: std::time::Instant,
-    last_rx: AtomicU64,
+    /// When something came in last, and since when an answer is awaited (0: it is not). Both in
+    /// milliseconds since `t0`, plus one.
+    heard: AtomicU64,
+    asked: AtomicU64,
+    /// How many times something came in.
+    signs: AtomicUsize,
+    /// The keepalive task has nothing to wait for; `asking` wakes it when something goes out.
+    dozing: AtomicBool,
+    asking: tokio::sync::Notify,
+    /// Rings when something came in.
+    hearing: tokio::sync::Notify,
     ping: Mutex<Option<h2::PingPong>>,
     driver: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
     dead: AtomicBool,
 }
 
 impl Live {
-    fn touch(&self) {
-        self.last_rx.store(self.t0.elapsed().as_millis() as u64, Ordering::Relaxed);
+    fn new() -> Live {
+        Live {
+            t0: std::time::Instant::now(),
+            heard: AtomicU64::new(1),
+            asked: AtomicU64::new(0),
+            signs: AtomicUsize::new(0),
+            dozing: Default::default(),
+            asking: Default::default(),
+            hearing: Default::default(),
+            ping: Default::default(),
+            driver: Default::default(),
+            dead: Default::default(),
+        }
+    }
+    fn now(&self) -> u64 {
+        self.t0.elapsed().as_millis() as u64 + 1
+    }
+    /// Something came in: whatever it is, the line works.
+    fn hear(&self) {
+        self.heard.store(self.now(), Ordering::Relaxed);
+        self.asked.store(0, Ordering::Relaxed);
+        self.signs.fetch_add(1, Ordering::Relaxed);
+        self.hearing.notify_waiters();
+    }
+    /// Something went out.
+    fn ask(&self) {
+        if self.asked.load(Ordering::Relaxed) == 0 {
+            self.asked.store(self.now(), Ordering::Relaxed);
+            if self.dozing.swap(false, Ordering::Relaxed) {
+                self.asking.notify_one();
+            }
+        }
     }
     fn idle(&self) -> Duration {
-        Duration::from_millis((self.t0.elapsed().as_millis() as u64).saturating_sub(self.last_rx.load(Ordering::Relaxed)))
+        Duration::from_millis(self.now().saturating_sub(self.heard.load(Ordering::Relaxed)))
+    }
+    /// How long an answer has been awaited.
+    fn unanswered(&self) -> Option<Duration> {
+        match self.asked.load(Ordering::Relaxed) {
+            0 => None,
+            t => Some(Duration::from_millis(self.now().saturating_sub(t))),
+        }
     }
     fn dead(&self) -> bool {
         self.dead.load(Ordering::Relaxed)
     }
-    /// PING, PONG within `wait`; otherwise the connection is closed (its tunnels end at once).
+    /// PING and a sign of life within `wait`; otherwise the connection is closed (its tunnels end
+    /// at once). Any sign will do: behind a long queue on a slow line the PONG itself comes late.
     async fn check(&self, wait: Duration) -> bool {
-        let ok = match self.ping.lock().await.as_mut() {
-            Some(p) => matches!(tokio::time::timeout(wait, p.ping(h2::Ping::opaque())).await, Ok(Ok(_))),
-            None => true,
-        };
-        if ok {
-            self.touch();
-        } else {
+        let before = self.signs.load(Ordering::Relaxed);
+        if let Some(p) = self.ping.lock().await.as_mut() {
+            // the PONG of an earlier one makes room for this one
+            std::future::poll_fn(|cx| {
+                let _ = p.poll_pong(cx);
+                Poll::Ready(())
+            })
+            .await;
+            let _ = p.send_ping(h2::Ping::opaque());
+        }
+        let alive = tokio::time::timeout(wait, async {
+            loop {
+                let mut next = std::pin::pin!(self.hearing.notified());
+                next.as_mut().enable();
+                if self.signs.load(Ordering::Relaxed) != before {
+                    return;
+                }
+                next.await;
+            }
+        })
+        .await
+        .is_ok();
+        if !alive {
             self.kill();
         }
-        ok
+        alive
     }
     fn kill(&self) {
         self.dead.store(true, Ordering::Relaxed);
         if let Some(h) = self.driver.lock().unwrap().take() {
             h.abort();
         }
+    }
+}
+
+/// The line under an h2 connection, with its pulse taken.
+struct Pulse {
+    io: BoxStream,
+    live: Arc<Live>,
+    /// The system's buffer was full: that it takes more means the other side confirmed something.
+    stuck: bool,
+}
+
+impl AsyncRead for Pulse {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        let r = Pin::new(&mut this.io).poll_read(cx, buf);
+        if buf.filled().len() > before {
+            this.live.hear();
+        }
+        r
+    }
+}
+
+impl AsyncWrite for Pulse {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, b: &[u8]) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let r = Pin::new(&mut this.io).poll_write(cx, b);
+        match &r {
+            Poll::Pending => this.stuck = true,
+            Poll::Ready(Ok(n)) if *n > 0 => {
+                if std::mem::take(&mut this.stuck) {
+                    this.live.hear();
+                }
+                this.live.ask();
+            }
+            _ => {}
+        }
+        r
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().io).poll_flush(cx)
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().io).poll_shutdown(cx)
     }
 }
 
@@ -88,9 +198,8 @@ struct Slot {
     failed: crate::transport::Failure,
 }
 
-/// Decrements the per-connection stream counter when a tunnel ends; tells the connection's
-/// pulse when data comes in.
-struct StreamGuard(Arc<AtomicUsize>, Arc<Live>);
+/// Decrements the per-connection stream counter when a tunnel ends.
+struct StreamGuard(Arc<AtomicUsize>);
 impl Drop for StreamGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::Relaxed);
@@ -111,7 +220,7 @@ impl H2Pool {
             if !c.live.dead() && c.streams.load(Ordering::Relaxed) < MAX_STREAMS_PER_CONN && (c.live.idle() < IDLE_CHECK || c.live.check(Duration::from_secs(4)).await) {
                 if let Ok(s) = c.send.clone().ready().await {
                     c.streams.fetch_add(1, Ordering::Relaxed);
-                    return Ok((s, StreamGuard(c.streams.clone(), c.live.clone())));
+                    return Ok((s, StreamGuard(c.streams.clone())));
                 }
             }
         }
@@ -119,7 +228,7 @@ impl H2Pool {
             Ok(c) => c,
             Err(e) => return Err(g.failed.set(e)),
         };
-        let guard = StreamGuard(c.streams.clone(), c.live.clone());
+        let guard = StreamGuard(c.streams.clone());
         let send = c.send.clone();
         g.conn = Some(c);
         drop(g);
@@ -129,21 +238,18 @@ impl H2Pool {
     /// A new connection, already counting the tunnel it was made for.
     async fn dial(&self) -> io::Result<Conn> {
         let network = crate::net::generation();
-        let io = self.base.dial().await?;
+        let live = Arc::new(Live::new());
+        let io = Pulse { io: self.base.dial().await?, live: live.clone(), stuck: false };
         let (send, mut conn) = h2::client::Builder::new()
             // one download must not be held back by the window: 2 MB is 400 Mbit/s at 40 ms
             .initial_window_size(2 << 20)
-            .initial_connection_window_size(4 << 20)
+            // For all together there is no limit, as in Go: a video on pause keeps what was sent to
+            // it, and with a common limit two of them would stop everything else.
+            .initial_connection_window_size(1 << 30)
             .handshake::<_, Bytes>(io)
             .await
             .map_err(other)?;
-        let live = Arc::new(Live {
-            t0: std::time::Instant::now(),
-            last_rx: AtomicU64::new(0),
-            ping: Mutex::new(conn.ping_pong()),
-            driver: std::sync::Mutex::new(None),
-            dead: AtomicBool::new(false),
-        });
+        *live.ping.lock().await = conn.ping_pong();
         let l2 = live.clone();
         let driver = tokio::spawn(async move {
             if let Err(e) = conn.await {
@@ -157,8 +263,23 @@ impl H2Pool {
         let (l3, s3) = (live.clone(), streams.clone());
         tokio::spawn(async move {
             loop {
+                let idle = s3.load(Ordering::Relaxed) == 0;
+                if idle {
+                    l3.asked.store(0, Ordering::Relaxed); // nobody waits any more
+                }
+                l3.dozing.store(true, Ordering::Relaxed);
+                let nap = match l3.unanswered() {
+                    Some(t) => {
+                        // awake soon anyway: it need not be told about every request
+                        l3.dozing.store(false, Ordering::Relaxed);
+                        ANSWER.saturating_sub(t) + Duration::from_millis(50)
+                    }
+                    None if idle => Duration::from_secs(60),
+                    None => Duration::from_secs(10),
+                };
                 let moved = tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(10)) => false,
+                    _ = tokio::time::sleep(nap) => false,
+                    _ = l3.asking.notified() => continue,
                     // The network changed. If the old one is gone, its tunnels must end now, so that
                     // the apps connect again; if it still works for a while, they may finish.
                     _ = crate::net::on_change() => true,
@@ -169,8 +290,16 @@ impl H2Pool {
                 if l3.dead() {
                     break;
                 }
-                let wait = if moved { Duration::from_secs(3) } else { Duration::from_secs(10) };
-                if s3.load(Ordering::Relaxed) > 0 && (moved || l3.idle() >= KEEPALIVE) && !l3.check(wait).await {
+                let wait = if moved {
+                    Duration::from_secs(3)
+                } else if l3.unanswered().is_some_and(|t| t >= ANSWER) {
+                    Duration::from_secs(6)
+                } else if l3.idle() >= KEEPALIVE {
+                    Duration::from_secs(10)
+                } else {
+                    continue;
+                };
+                if s3.load(Ordering::Relaxed) > 0 && !l3.check(wait).await {
                     log::warn!("h2: no answer from the server, connection dropped (its tunnels reconnect)");
                     break;
                 }
@@ -511,7 +640,6 @@ impl AsyncRead for H2Stream {
             }
             if let Some(f) = this.resp.as_mut() {
                 let r = ready!(Pin::new(f).poll(cx)).map_err(other)?;
-                this._guard.1.touch();
                 this.resp = None;
                 if r.status() != 200 {
                     return Poll::Ready(Err(io::Error::new(io::ErrorKind::ConnectionRefused, format!("http status {}", r.status()))));
@@ -521,7 +649,6 @@ impl AsyncRead for H2Stream {
             let Some(recv) = this.recv.as_mut() else { return Poll::Ready(Ok(())) };
             match ready!(recv.poll_data(cx)) {
                 Some(Ok(b)) => {
-                    this._guard.1.touch();
                     let _ = recv.flow_control().release_capacity(b.len());
                     if this.grpc {
                         this.gbuf.extend_from_slice(&b);
@@ -594,6 +721,60 @@ impl Drop for H2Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A pair of h2 ends over a line that can be frozen.
+    async fn line() -> (Arc<Live>, SendRequest<Bytes>, Arc<AtomicBool>) {
+        struct Line(tokio::io::DuplexStream, Arc<AtomicBool>);
+        impl AsyncRead for Line {
+            fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+                if self.1.load(Ordering::Relaxed) {
+                    return Poll::Pending;
+                }
+                Pin::new(&mut self.get_mut().0).poll_read(cx, buf)
+            }
+        }
+        impl AsyncWrite for Line {
+            fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, b: &[u8]) -> Poll<io::Result<usize>> {
+                Pin::new(&mut self.get_mut().0).poll_write(cx, b)
+            }
+            fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+        let (a, b) = tokio::io::duplex(1 << 20);
+        tokio::spawn(async move {
+            let mut s = h2::server::handshake(b).await.unwrap();
+            let mut open = Vec::new();
+            while let Some(Ok(r)) = s.accept().await {
+                open.push(r); // a server that never answers a request: its PONGs come all the same
+            }
+        });
+        let frozen = Arc::new(AtomicBool::new(false));
+        let live = Arc::new(Live::new());
+        let io = Pulse { io: Box::new(Line(a, frozen.clone())), live: live.clone(), stuck: false };
+        let (send, mut conn) = h2::client::handshake(io).await.unwrap();
+        *live.ping.lock().await = conn.ping_pong();
+        *live.driver.lock().unwrap() = Some(tokio::spawn(async move { drop(conn.await) }).abort_handle());
+        (live, send, frozen)
+    }
+
+    #[tokio::test]
+    async fn a_frozen_line_is_noticed() {
+        let (live, send, frozen) = line().await;
+        let mut send = send.ready().await.unwrap();
+        let req = || Request::builder().method("POST").uri("http://x/").body(()).unwrap();
+        let _a = send.send_request(req(), false).unwrap();
+        for _ in 0..3 {
+            assert!(live.check(Duration::from_secs(5)).await, "a slow site is not a dead line");
+        }
+        assert!(live.unanswered().is_none());
+        frozen.store(true, Ordering::Relaxed);
+        assert!(!live.check(Duration::from_millis(300)).await);
+        assert!(live.dead());
+    }
+
     #[test]
     fn service_names() {
         assert_eq!(path_escape("grpc-service.v1"), "grpc-service.v1");

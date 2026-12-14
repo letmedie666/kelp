@@ -28,8 +28,10 @@ def main():
     sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true")
     time.sleep(15)
     open_app()
-    s = until(lambda: any(t.startswith("BOURBON-") for t, _, _ in nodes()), 60)
-    report("the free plan comes by itself", s is not None, f"{s} s")
+    # what an impatient newcomer does: the big button at once, before the free plan is there
+    connect()
+    s = until(up, 60)
+    report("the first press gets the free plan and connects", s is not None, f"{s} s")
     shot("live_home")
     if not tap_text("Profiles"):
         return
@@ -37,25 +39,21 @@ def main():
     shot("live_profiles")
     names = [t for t, _, _ in nodes() if re.fullmatch(r"BOURBON-[A-Z]+", t)]
     print("servers:", ", ".join(names), flush=True)
-    first = True
     for n in names:
         tap_text("Profiles")
         if n == "BOURBON-XHTTP":  # locked on the free plan
             continue
+        t0 = time.time()
         if not tap_text(n):
             report(n, False, "not in the list")
             continue
-        if first:
+        if not up():  # the one before gave up: the button again
             connect()
-            first = False
-        t0 = time.time()
         s = until(lambda: up() and page() not in ("", home), 100)
         ok = s is not None
         if not ok:
             shot(f"live_fail_{n}")
         report(f"{n} works", ok, f"{round(time.time() - t0, 1)} s" if ok else "; ".join(t for t, _, _ in nodes() if t)[:300])
-        if not up():  # it gave up: the next one needs the button again
-            first = True
     tap_text("Home")
     time.sleep(2)
     shot("live_connected")

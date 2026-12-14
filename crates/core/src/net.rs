@@ -21,10 +21,15 @@ pub fn generation() -> u64 {
 /// The device moved to another network, which has these DNS servers.
 pub fn changed(dns: Vec<IpAddr>) {
     set_dns(dns);
+    renew();
+    log::info!("network changed: new connections from here on");
+}
+
+/// The connections made so far are not trusted any more: everything new starts afresh.
+pub fn renew() {
     GENERATION.fetch_add(1, Ordering::Relaxed);
     crate::transport::expire_resolved();
     CHANGED.notify_waiters();
-    log::info!("network changed: new connections from here on");
 }
 
 /// Resolves at the next `changed`.
