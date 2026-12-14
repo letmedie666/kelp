@@ -1,35 +1,40 @@
 //! The TCP/IP stack behind the TUN: packets in, TCP streams out (smoltcp). Pings are answered here
 //! too. UDP does not come this way (see `inbound::udp`).
 //!
-//! Grew out of netstack-smoltcp by cavivie (MIT OR Apache-2.0). Different here: it sleeps when there
-//! is nothing to do, a stream carries the address its packets really came from, and a stream can be
-//! reset, so an app hears at once that its connection failed.
+//! Every connection has a socket set of its own, and packets are sorted by both addresses before
+//! they get there. So a stray packet never ends up in another app's connection, and connections with
+//! nothing to do cost nothing, however many there are. When all are quiet, the stack sleeps.
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
 use smoltcp::phy::{Checksum, Device, DeviceCapabilities, Medium};
-use smoltcp::socket::tcp::{Socket, SocketBuffer, State};
-use smoltcp::storage::RingBuffer;
+use smoltcp::socket::tcp::{RecvError, Socket, SocketBuffer, State};
 use smoltcp::time::{Duration as SDuration, Instant as SInstant};
-use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, IpEndpoint, IpProtocol, Ipv4Address, Ipv4Packet, Ipv6Address, Ipv6Packet, TcpPacket};
-use std::collections::{HashMap, VecDeque};
+use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, IpProtocol, Ipv4Address, Ipv4Packet, Ipv6Address, Ipv6Packet, TcpPacket};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc::{self, error::TryRecvError};
 use tokio::sync::Notify;
+// The clock that stands still while the phone sleeps, like tokio's timers. By the wall clock every
+// idle connection would be long dead at the moment the phone wakes up.
+use tokio::time::Instant;
 
 /// Windows of one connection. The round trip between an app and this stack is about zero, so small
 /// ones cost no speed and save memory.
 const UP_WINDOW: usize = 64 * 1024;
 const DOWN_WINDOW: usize = 128 * 1024;
-/// Between the stack and the stream's reader/writer.
-const HANDOFF: usize = 32 * 1024;
-/// Packets taken in one go before the sockets are served.
+/// Packets taken in one go before the connections are served.
 const BATCH: usize = 64;
 const MAX_CONNS: usize = 2048;
+/// An idle connection is checked this often: only to find those whose app is gone without a word.
+const KEEP_ALIVE: SDuration = SDuration::from_secs(300);
+const DEAD: SDuration = SDuration::from_secs(1000);
+/// For an app that does not close its side after we have closed ours.
+const LINGER: Duration = Duration::from_secs(60);
 
 type Key = (SocketAddr, SocketAddr);
 
@@ -38,6 +43,8 @@ type Key = (SocketAddr, SocketAddr);
 struct Dev {
     rx: VecDeque<Vec<u8>>,
     out: mpsc::Sender<Vec<u8>>,
+    /// Something did not fit into `out`.
+    full: bool,
     mtu: usize,
 }
 struct Rx(Vec<u8>);
@@ -60,12 +67,20 @@ impl Device for Dev {
     type RxToken<'a> = Rx;
     type TxToken<'a> = Tx<'a>;
     fn receive(&mut self, _: SInstant) -> Option<(Rx, Tx<'_>)> {
+        if self.rx.is_empty() {
+            return None;
+        }
         // room for the answer first: without it the packet stays in the queue
-        let permit = self.out.try_reserve().ok()?;
+        let Ok(permit) = self.out.try_reserve() else {
+            self.full = true;
+            return None;
+        };
         Some((Rx(self.rx.pop_front()?), Tx(permit)))
     }
     fn transmit(&mut self, _: SInstant) -> Option<Tx<'_>> {
-        self.out.try_reserve().ok().map(Tx)
+        let permit = self.out.try_reserve().ok();
+        self.full |= permit.is_none();
+        permit.map(Tx)
     }
     fn capabilities(&self) -> DeviceCapabilities {
         let mut c = DeviceCapabilities::default();
@@ -80,37 +95,38 @@ impl Device for Dev {
 
 // ---------- streams ----------
 
+/// The socket of a connection. The stack feeds it packets, the stream reads and writes it directly.
 struct Shared {
-    /// From the app, and to it.
-    up: RingBuffer<'static, u8>,
-    down: RingBuffer<'static, u8>,
+    set: SocketSet<'static>,
+    h: SocketHandle,
     reader: Option<Waker>,
     writer: Option<Waker>,
-    /// The app sends no more.
-    up_eof: bool,
-    /// The connection is over.
-    closed: bool,
-    /// We send no more.
-    fin: bool,
+    /// The stack is done with it; what had come in can still be read.
+    over: bool,
+    /// The stream is gone.
     dropped: bool,
-    abort: bool,
+    /// Has asked for the stack's attention already.
+    rung: bool,
 }
 
 impl Shared {
-    fn wake(&mut self) {
-        if let Some(w) = self.reader.take() {
-            w.wake();
-        }
-        if let Some(w) = self.writer.take() {
-            w.wake();
-        }
+    fn sock(&mut self) -> &mut Socket<'static> {
+        self.set.get_mut::<Socket>(self.h)
     }
+}
+
+/// Connections whose streams did something, and what wakes the stack up for them.
+#[derive(Default)]
+struct Bell {
+    ids: Mutex<Vec<u64>>,
+    notify: Notify,
 }
 
 /// A TCP connection an app opened through the TUN.
 pub struct TcpStream {
     shared: Arc<Mutex<Shared>>,
-    notify: Arc<Notify>,
+    id: u64,
+    bell: Arc<Bell>,
     /// The app's own address and port.
     pub src: SocketAddr,
     /// Where it wants to go.
@@ -120,54 +136,72 @@ pub struct TcpStream {
 impl TcpStream {
     /// Resets the connection: the app gets an error right away instead of a silent end.
     pub fn abort(self) {
-        self.shared.lock().unwrap().abort = true;
-        self.notify.notify_one();
+        let mut x = self.shared.lock().unwrap();
+        x.sock().abort();
+        self.ring(&mut x);
+    }
+
+    fn ring(&self, x: &mut Shared) {
+        if !x.rung && !x.over {
+            x.rung = true;
+            self.bell.ids.lock().unwrap().push(self.id);
+            self.bell.notify.notify_one();
+        }
     }
 }
 
 impl Drop for TcpStream {
     fn drop(&mut self) {
-        self.shared.lock().unwrap().dropped = true;
-        self.notify.notify_one();
+        let mut x = self.shared.lock().unwrap();
+        x.dropped = true;
+        x.sock().close();
+        self.ring(&mut x);
     }
 }
 
 impl AsyncRead for TcpStream {
     fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        let mut s = self.shared.lock().unwrap();
-        if s.up.is_empty() {
-            if s.up_eof || s.closed {
-                return Poll::Ready(Ok(()));
+        let mut g = self.shared.lock().unwrap();
+        let x = &mut *g;
+        let over = x.over;
+        let s = x.sock();
+        if s.can_recv() {
+            // half full or more: the app may be waiting to hear that there is room again
+            let tight = s.recv_queue() * 2 >= s.recv_capacity();
+            let n = s.recv_slice(buf.initialize_unfilled()).unwrap_or(0);
+            buf.advance(n);
+            if tight {
+                self.ring(x);
             }
-            s.reader = Some(cx.waker().clone());
+            return Poll::Ready(Ok(()));
+        }
+        if !over && matches!(s.state(), State::SynReceived | State::Established | State::FinWait1 | State::FinWait2) {
+            x.reader = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        // only a full hand-off can have more waiting behind it
-        let full = s.up.is_full();
-        let n = s.up.dequeue_slice(buf.initialize_unfilled());
-        buf.advance(n);
-        if full {
-            self.notify.notify_one();
-        }
-        Poll::Ready(Ok(()))
+        Poll::Ready(match s.recv(|_| (0, ())) {
+            Err(RecvError::Finished) => Ok(()),
+            _ => Err(io::ErrorKind::ConnectionReset.into()),
+        })
     }
 }
 
 impl AsyncWrite for TcpStream {
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, b: &[u8]) -> Poll<io::Result<usize>> {
-        let mut s = self.shared.lock().unwrap();
-        if s.closed || s.fin {
+        let mut g = self.shared.lock().unwrap();
+        let x = &mut *g;
+        let over = x.over;
+        let s = x.sock();
+        let state = s.state();
+        if over || !matches!(state, State::SynReceived | State::Established | State::CloseWait) {
             return Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()));
         }
-        if s.down.is_full() {
-            s.writer = Some(cx.waker().clone());
+        if state == State::SynReceived || !s.can_send() {
+            x.writer = Some(cx.waker().clone());
             return Poll::Pending;
         }
-        let idle = s.down.is_empty();
-        let n = s.down.enqueue_slice(b);
-        if idle && n > 0 {
-            self.notify.notify_one();
-        }
+        let n = s.send_slice(b).map_err(|_| io::Error::from(io::ErrorKind::BrokenPipe))?;
+        self.ring(x);
         Poll::Ready(Ok(n))
     }
     fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -175,8 +209,9 @@ impl AsyncWrite for TcpStream {
     }
     fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
         // like shutdown(2): what is queued still goes out, then a FIN
-        self.shared.lock().unwrap().fin = true;
-        self.notify.notify_one();
+        let mut x = self.shared.lock().unwrap();
+        x.sock().close();
+        self.ring(&mut x);
         Poll::Ready(Ok(()))
     }
 }
@@ -186,22 +221,35 @@ impl AsyncWrite for TcpStream {
 struct Conn {
     key: Key,
     shared: Arc<Mutex<Shared>>,
-    born: Instant,
+    /// Packets for it that have not been looked at.
+    rx: VecDeque<Vec<u8>>,
     /// Handed to the engine.
     announced: bool,
-    reset: bool,
-    fin_at: Option<Instant>,
+    /// On the list to be served.
+    listed: bool,
+    /// When it wants to be served even if nothing happens.
+    due: Option<Instant>,
+    /// The stream is gone, only the app's side is open: until when that is tolerated.
+    linger: Option<Instant>,
 }
 
 pub struct Stack {
     dev: Dev,
     iface: Interface,
-    set: SocketSet<'static>,
-    conns: HashMap<SocketHandle, Conn>,
-    by_key: HashMap<Key, SocketHandle>,
+    start: Instant,
+    conns: HashMap<u64, Conn>,
+    by_key: HashMap<Key, u64>,
+    last_id: u64,
+    /// No sockets: for pings and for packets of connections that are gone.
+    none: SocketSet<'static>,
+    /// To be served now.
+    list: Vec<u64>,
+    /// Had something to send when the device was full.
+    stuck: Vec<u64>,
+    due: BTreeSet<(Instant, u64)>,
     input: mpsc::Receiver<Vec<u8>>,
     accept: mpsc::UnboundedSender<TcpStream>,
-    notify: Arc<Notify>,
+    bell: Arc<Bell>,
 }
 
 /// The stack (call `run`), where its packets go in, where they come out, and the new connections.
@@ -219,10 +267,10 @@ pub fn new(mtu: usize) -> io::Result<Parts> {
     let (out_tx, out_rx) = mpsc::channel(1024);
     let (acc_tx, acc_rx) = mpsc::unbounded_channel();
     let answers = out_tx.clone();
-    let mut dev = Dev { rx: VecDeque::new(), out: out_tx, mtu };
+    let mut dev = Dev { rx: VecDeque::new(), out: out_tx, full: false, mtu };
     let mut cfg = Config::new(HardwareAddress::Ip);
     cfg.random_seed = u64::from_le_bytes(crate::crypto::random::<8>());
-    let mut iface = Interface::new(cfg, &mut dev, SInstant::now());
+    let mut iface = Interface::new(cfg, &mut dev, SInstant::ZERO);
     iface.update_ip_addrs(|a| {
         let _ = a.push(IpCidr::new(IpAddress::v4(0, 0, 0, 1), 0));
         let _ = a.push(IpCidr::new(IpAddress::v6(0, 0, 0, 0, 0, 0, 0, 1), 0));
@@ -234,18 +282,23 @@ pub fn new(mtu: usize) -> io::Result<Parts> {
     let stack = Stack {
         dev,
         iface,
-        set: SocketSet::new(vec![]),
+        start: Instant::now(),
         conns: HashMap::new(),
         by_key: HashMap::new(),
+        last_id: 0,
+        none: SocketSet::new(vec![]),
+        list: Vec::new(),
+        stuck: Vec::new(),
+        due: BTreeSet::new(),
         input: in_rx,
         accept: acc_tx,
-        notify: Arc::new(Notify::new()),
+        bell: Arc::default(),
     };
     Ok(Parts { stack, input: in_tx, output: out_rx, answers, accept: acc_rx })
 }
 
-/// Source and destination of a packet that opens a TCP connection.
-fn opens(p: &[u8]) -> Option<Key> {
+/// Source and destination of a TCP packet, and whether it opens a connection.
+fn sort(p: &[u8]) -> Option<(Key, bool)> {
     let (src, dst, proto, payload) = match p.first()? >> 4 {
         4 => {
             let ip = Ipv4Packet::new_checked(p).ok()?;
@@ -261,163 +314,173 @@ fn opens(p: &[u8]) -> Option<Key> {
         return None;
     }
     let t = TcpPacket::new_checked(payload).ok()?;
-    (t.syn() && !t.ack()).then(|| (SocketAddr::new(src.into(), t.src_port()), SocketAddr::new(dst.into(), t.dst_port())))
-}
-
-fn socket_addr(e: IpEndpoint) -> SocketAddr {
-    SocketAddr::new(e.addr.into(), e.port)
+    let key = (SocketAddr::new(src.into(), t.src_port()), SocketAddr::new(dst.into(), t.dst_port()));
+    Some((key, t.syn() && !t.ack()))
 }
 
 impl Stack {
-    /// Takes a packet in; one that opens a connection gets a socket first.
-    fn take(&mut self, p: Vec<u8>) {
-        if let Some(key) = opens(&p) {
-            if let Some(h) = self.by_key.get(&key).copied() {
-                let st = self.set.get::<Socket>(h).state();
-                if matches!(st, State::TimeWait | State::Closed) {
-                    // the app reuses the port of a finished connection
-                    self.remove(h);
-                    self.open(key);
-                } // else a repeated SYN: its socket is there already
-            } else if self.conns.len() < MAX_CONNS {
-                self.open(key);
-            } else {
-                return;
-            }
-        }
-        self.dev.rx.push_back(p);
+    /// smoltcp's clock.
+    fn clock(&self, now: Instant) -> SInstant {
+        SInstant::from_micros(now.saturating_duration_since(self.start).as_micros() as i64)
     }
 
-    fn open(&mut self, key: Key) {
-        let mut s = Socket::new(SocketBuffer::new(vec![0u8; UP_WINDOW]), SocketBuffer::new(vec![0u8; DOWN_WINDOW]));
-        // Only finds connections whose app is gone without a word, so it need not be often:
-        // every probe wakes the phone's processor.
-        s.set_keep_alive(Some(SDuration::from_secs(120)));
-        s.set_timeout(Some(SDuration::from_secs(400)));
-        s.set_nagle_enabled(false);
-        if s.listen((IpAddress::from(key.1.ip()), key.1.port())).is_err() {
+    /// Takes a packet in: to its connection, a new one if it opens one.
+    fn take(&mut self, p: Vec<u8>) {
+        let sorted = sort(&p);
+        let mut id = sorted.and_then(|(key, _)| self.by_key.get(&key).copied());
+        if let Some((key, true)) = sorted {
+            // A SYN. If its socket has gone past that point, the app's side is a new one that got the
+            // same port; otherwise it is the same SYN once more.
+            if let Some(old) = id {
+                let state = self.conns.get(&old).map(|c| c.shared.lock().unwrap().sock().state());
+                if !matches!(state, Some(State::Listen | State::SynReceived)) {
+                    self.remove(old);
+                    id = None;
+                }
+            }
+            if id.is_none() {
+                if self.conns.len() >= MAX_CONNS {
+                    return;
+                }
+                id = self.open(key);
+            }
+        }
+        if let Some(c) = id.and_then(|id| self.conns.get_mut(&id)) {
+            c.rx.push_back(p);
+            self.wants(id.unwrap_or_default());
             return;
         }
-        let shared = Arc::new(Mutex::new(Shared {
-            up: RingBuffer::new(vec![0u8; HANDOFF]),
-            down: RingBuffer::new(vec![0u8; HANDOFF]),
-            reader: None,
-            writer: None,
-            up_eof: false,
-            closed: false,
-            fin: false,
-            dropped: false,
-            abort: false,
-        }));
-        let h = self.set.add(s);
-        self.by_key.insert(key, h);
-        self.conns.insert(h, Conn { key, shared, born: Instant::now(), announced: false, reset: false, fin_at: None });
+        // a ping, or a packet of a connection that is gone (it is answered with a reset)
+        let now = self.clock(Instant::now());
+        self.dev.rx.push_back(p);
+        self.iface.poll(now, &mut self.dev, &mut self.none);
+        self.dev.rx.clear();
     }
 
-    fn remove(&mut self, h: SocketHandle) {
-        if let Some(c) = self.conns.remove(&h) {
-            if self.by_key.get(&c.key) == Some(&h) {
-                self.by_key.remove(&c.key);
-            }
-            let mut x = c.shared.lock().unwrap();
-            x.up_eof = true;
-            x.closed = true;
-            x.wake();
+    fn open(&mut self, key: Key) -> Option<u64> {
+        let mut s = Socket::new(SocketBuffer::new(vec![0u8; UP_WINDOW]), SocketBuffer::new(vec![0u8; DOWN_WINDOW]));
+        s.set_keep_alive(Some(KEEP_ALIVE));
+        s.set_timeout(Some(DEAD));
+        s.set_nagle_enabled(false);
+        // it is asked to send once per batch of packets anyway: no need for a timer
+        s.set_ack_delay(None);
+        s.listen((IpAddress::from(key.1.ip()), key.1.port())).ok()?;
+        let mut set = SocketSet::new(Vec::with_capacity(1));
+        let h = set.add(s);
+        let shared = Arc::new(Mutex::new(Shared { set, h, reader: None, writer: None, over: false, dropped: false, rung: false }));
+        self.last_id += 1;
+        self.by_key.insert(key, self.last_id);
+        self.conns.insert(self.last_id, Conn { key, shared, rx: VecDeque::new(), announced: false, listed: false, due: None, linger: None });
+        Some(self.last_id)
+    }
+
+    fn remove(&mut self, id: u64) {
+        let Some(c) = self.conns.remove(&id) else { return };
+        if self.by_key.get(&c.key) == Some(&id) {
+            self.by_key.remove(&c.key);
         }
-        self.set.remove(h);
+        if let Some(t) = c.due {
+            self.due.remove(&(t, id));
+        }
+        let wake = {
+            let mut x = c.shared.lock().unwrap();
+            x.over = true;
+            [x.reader.take(), x.writer.take()]
+        };
+        wake.into_iter().flatten().for_each(Waker::wake);
     }
 
-    /// Moves bytes between the sockets and the streams, follows closes both ways.
-    fn serve(&mut self) {
+    fn wants(&mut self, id: u64) {
+        if let Some(c) = self.conns.get_mut(&id) {
+            if !std::mem::replace(&mut c.listed, true) {
+                self.list.push(id);
+            }
+        }
+    }
+
+    /// Lets one connection work: its packets in, its answers out, its stream told.
+    fn serve(&mut self, id: u64) {
         let now = Instant::now();
-        let mut gone = Vec::new();
-        let mut moved = Vec::new();
-        for (&h, c) in self.conns.iter_mut() {
-            let s = self.set.get_mut::<Socket>(h);
-            let state = s.state();
-            if state == State::Listen {
-                if now.duration_since(c.born) > Duration::from_secs(10) {
-                    gone.push(h);
-                }
-                continue;
-            }
-            if !c.announced {
-                // Two apps dialling one address at the same moment may get each other's socket:
-                // what counts is the address the socket really talks to.
-                if let (Some(src), Some(dst)) = (s.remote_endpoint(), s.local_endpoint()) {
-                    let key = (socket_addr(src), socket_addr(dst));
-                    if key != c.key {
-                        moved.push((key, h));
-                        c.key = key;
-                    }
-                    c.announced = true;
-                    let _ = self.accept.send(TcpStream { shared: c.shared.clone(), notify: self.notify.clone(), src: key.0, dst: key.1 });
-                }
-            }
-            let mut x = c.shared.lock().unwrap();
-            let x = &mut *x;
-            if x.abort && !c.reset {
-                s.abort();
-                c.reset = true;
-            }
-            while s.can_recv() && !x.up.is_full() && !c.reset {
-                if x.dropped {
-                    // nobody reads any more: the app must hear about it
-                    s.abort();
-                    c.reset = true;
-                    break;
-                }
-                let up = &mut x.up;
-                if s.recv(|b| (up.enqueue_slice(b), ())).is_err() {
-                    s.abort();
-                    c.reset = true;
-                    break;
-                }
-                if let Some(w) = x.reader.take() {
-                    w.wake();
-                }
-            }
-            while s.can_send() && !x.down.is_empty() {
-                let down = &mut x.down;
-                if s.send(|b| (down.dequeue_slice(b), ())).is_err() {
-                    s.abort();
-                    c.reset = true;
-                    break;
-                }
-                if let Some(w) = x.writer.take() {
-                    w.wake();
-                }
-            }
-            if (x.fin || x.dropped) && x.down.is_empty() && c.fin_at.is_none() {
-                s.close();
-                c.fin_at = Some(now);
-            }
-            // we are done, the app never closes its side: do not keep the socket for ever
-            if x.dropped && !c.reset && c.fin_at.is_some_and(|t| now.duration_since(t) > Duration::from_secs(60)) {
-                s.abort();
-                c.reset = true;
-            }
-            let state = s.state();
-            if !x.up_eof && !s.can_recv() && matches!(state, State::CloseWait | State::LastAck | State::Closing | State::TimeWait | State::Closed) {
-                x.up_eof = true;
-                if let Some(w) = x.reader.take() {
-                    w.wake();
-                }
-            }
-            if state == State::Closed {
-                x.closed = true;
-                x.wake();
-                // an aborted socket still has its RST to send
-                if s.remote_endpoint().is_none() {
-                    gone.push(h);
-                }
+        let clock = self.clock(now);
+        let Some(c) = self.conns.get_mut(&id) else { return };
+        c.listed = false;
+        let mut guard = c.shared.lock().unwrap();
+        let x = &mut *guard;
+        x.rung = false;
+        self.dev.full = false;
+        std::mem::swap(&mut self.dev.rx, &mut c.rx);
+        self.iface.poll(clock, &mut self.dev, &mut x.set);
+        let state = x.sock().state();
+        if x.dropped && state != State::Closed {
+            // Nobody reads any more: an app that still sends must hear about it. And one that never
+            // closes its side does not keep the socket for ever.
+            let waited = state == State::FinWait2 && now >= *c.linger.get_or_insert(now + LINGER);
+            if waited || x.sock().recv_queue() > 0 {
+                x.sock().abort();
+                self.iface.poll(clock, &mut self.dev, &mut x.set);
             }
         }
-        for (key, h) in moved {
-            self.by_key.insert(key, h);
+        std::mem::swap(&mut self.dev.rx, &mut c.rx);
+
+        let full = self.dev.full;
+        let s = x.sock();
+        let state = s.state();
+        let gone = match state {
+            // a SYN that was taken back, or that the socket did not like
+            State::Listen => !full,
+            // an aborted socket still has its reset to send
+            State::Closed => s.remote_endpoint().is_none(),
+            // The usual ten seconds in this state are for a last ACK lost on the way; here there is no way.
+            State::TimeWait => !full,
+            _ => false,
+        };
+        let open = matches!(state, State::SynReceived | State::Established | State::FinWait1 | State::FinWait2);
+        let readable = s.can_recv() || !open;
+        let writable = match state {
+            State::SynReceived => false,
+            // not for every few bytes: a quarter of the buffer at a time
+            State::Established | State::CloseWait => (s.send_capacity() - s.send_queue()) * 4 >= s.send_capacity(),
+            _ => true,
+        };
+        let wake = [if readable { x.reader.take() } else { None }, if writable { x.writer.take() } else { None }];
+
+        let mut due = None;
+        if full {
+            if !std::mem::replace(&mut c.listed, true) {
+                self.stuck.push(id);
+            }
+        } else if !gone {
+            due = self.iface.poll_delay(clock, &x.set).map(|d| {
+                let d = Duration::from_micros(d.total_micros()).max(Duration::from_millis(1));
+                if d < Duration::from_secs(30) {
+                    return now + d;
+                }
+                // far away it is not about seconds: let them all come at one moment, once a minute
+                let t = (now + d).saturating_duration_since(self.start).as_secs();
+                self.start + Duration::from_secs((t / 60 + 1) * 60)
+            });
+            if let Some(l) = c.linger.filter(|_| state == State::FinWait2) {
+                due = Some(due.map_or(l, |d| d.min(l)));
+            }
         }
-        for h in gone {
-            self.remove(h);
+        if due != c.due {
+            if let Some(t) = c.due {
+                self.due.remove(&(t, id));
+            }
+            if let Some(t) = due {
+                self.due.insert((t, id));
+            }
+            c.due = due;
+        }
+        drop(guard);
+        let hello = (state != State::Listen && !std::mem::replace(&mut c.announced, true))
+            .then(|| TcpStream { shared: c.shared.clone(), id, bell: self.bell.clone(), src: c.key.0, dst: c.key.1 });
+        wake.into_iter().flatten().for_each(Waker::wake);
+        if let Some(h) = hello {
+            let _ = self.accept.send(h);
+        }
+        if gone {
+            self.remove(id);
         }
     }
 
@@ -431,22 +494,41 @@ impl Stack {
                     Err(TryRecvError::Disconnected) => return Ok(()),
                 }
             }
-            self.iface.poll(SInstant::now(), &mut self.dev, &mut self.set);
-            self.serve();
-            let delay = if self.dev.rx.is_empty() { self.iface.poll_delay(SInstant::now(), &self.set) } else { Some(SDuration::ZERO) };
-            if delay == Some(SDuration::ZERO) {
+            let rung = std::mem::take(&mut *self.bell.ids.lock().unwrap());
+            rung.into_iter().for_each(|id| self.wants(id));
+            let now = Instant::now();
+            while let Some(&(t, id)) = self.due.first().filter(|d| d.0 <= now) {
+                self.due.remove(&(t, id));
+                if let Some(c) = self.conns.get_mut(&id) {
+                    c.due = None;
+                }
+                self.wants(id);
+            }
+            if !self.stuck.is_empty() && self.dev.out.capacity() > 0 {
+                self.list.append(&mut self.stuck);
+            }
+            if !self.list.is_empty() {
+                for id in std::mem::take(&mut self.list) {
+                    self.serve(id);
+                }
+                // the streams and the device have their turn
                 tokio::task::yield_now().await;
                 continue;
             }
-            // Nothing to send now: sleep until a packet, a stream or a timer of some connection.
-            let delay = delay.map(|d| Duration::from_micros(d.total_micros())).unwrap_or(Duration::from_secs(3600));
-            tokio::select! {
-                p = self.input.recv() => match p {
-                    Some(p) => self.take(p),
-                    None => return Ok(()),
-                },
-                _ = self.notify.notified() => {}
-                _ = tokio::time::sleep(delay) => {}
+            if self.dev.out.is_closed() {
+                return Ok(());
+            }
+            let next = self.due.first().map(|d| d.0);
+            let packet = tokio::select! {
+                p = self.input.recv() => Some(p),
+                _ = self.bell.notify.notified() => None,
+                _ = self.dev.out.reserve(), if !self.stuck.is_empty() => None,
+                _ = async { tokio::time::sleep_until(next.unwrap_or_else(Instant::now)).await }, if next.is_some() => None,
+            };
+            match packet {
+                Some(Some(p)) => self.take(p),
+                Some(None) => return Ok(()),
+                None => {}
             }
         }
     }
@@ -457,6 +539,8 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    type Wires = (mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>);
+
     /// An "app" side: a second smoltcp stack wired to the one under test.
     struct App {
         dev: Dev,
@@ -466,9 +550,9 @@ mod tests {
     }
 
     impl App {
-        fn new() -> App {
+        fn new(mtu: usize) -> App {
             let (out, back) = mpsc::channel(4096);
-            let mut dev = Dev { rx: VecDeque::new(), out, mtu: 1500 };
+            let mut dev = Dev { rx: VecDeque::new(), out, full: false, mtu };
             let mut iface = Interface::new(Config::new(HardwareAddress::Ip), &mut dev, SInstant::now());
             iface.update_ip_addrs(|a| {
                 let _ = a.push(IpCidr::new(IpAddress::v4(172, 19, 0, 1), 30));
@@ -481,11 +565,23 @@ mod tests {
             s.connect(self.iface.context(), (IpAddress::v4(93, 184, 215, 14), 443), port).unwrap();
             self.set.add(s)
         }
+        /// connect() and close() at once: the SYN is out, the answer meets no socket, the kernel resets it.
+        async fn give_up(&mut self, port: u16, p: &mut Wires) {
+            let h = self.dial(port);
+            self.iface.poll(SInstant::now(), &mut self.dev, &mut self.set);
+            self.set.remove(h);
+            self.steps(20, p).await;
+        }
+        async fn steps(&mut self, n: usize, p: &mut Wires) {
+            for _ in 0..n {
+                self.step(p).await;
+            }
+        }
         fn s(&mut self, h: SocketHandle) -> &mut Socket<'static> {
             self.set.get_mut::<Socket>(h)
         }
         /// One exchange of packets with the stack.
-        async fn step(&mut self, p: &mut (mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>)) {
+        async fn step(&mut self, p: &mut Wires) {
             self.iface.poll(SInstant::now(), &mut self.dev, &mut self.set);
             while let Ok(b) = self.back.try_recv() {
                 p.0.send(b).await.unwrap();
@@ -498,10 +594,10 @@ mod tests {
         }
     }
 
-    fn start() -> (App, (mpsc::Sender<Vec<u8>>, mpsc::Receiver<Vec<u8>>), mpsc::UnboundedReceiver<TcpStream>) {
+    fn start() -> (App, Wires, mpsc::UnboundedReceiver<TcpStream>) {
         let p = new(1500).unwrap();
         tokio::spawn(p.stack.run());
-        (App::new(), (p.input, p.output), p.accept)
+        (App::new(1500), (p.input, p.output), p.accept)
     }
 
     #[tokio::test]
@@ -582,13 +678,12 @@ mod tests {
                 open.insert(port, h);
             }
             let mut seen = Vec::new();
-            for _ in 0..200 {
-                app.step(&mut io).await;
-                while let Ok(mut s) = accept.try_recv() {
-                    s.write_all(&s.src.port().to_be_bytes()).await.unwrap();
-                    seen.push(s);
-                }
+            app.steps(50, &mut io).await;
+            while let Ok(mut s) = accept.try_recv() {
+                s.write_all(&s.src.port().to_be_bytes()).await.unwrap();
+                seen.push(s);
             }
+            app.steps(50, &mut io).await;
             assert_eq!(seen.len(), 20);
             for i in 0..20u16 {
                 let port = 41000 + round * 100 + i;
@@ -623,4 +718,135 @@ mod tests {
         assert!(n < 20, "woke up {n} times in ten idle minutes");
     }
     use std::future::Future;
+
+    /// connect() and close() at once, again and again, must not touch anybody else's connection
+    /// (it used to end the whole program: any app could switch the VPN off this way).
+    #[tokio::test]
+    async fn connections_given_up_harm_nobody() {
+        let (mut app, mut io, mut accept) = start();
+        for round in 0..30u16 {
+            app.give_up(50001, &mut io).await;
+            if let Ok(mut s) = accept.try_recv() {
+                assert_eq!(s.src.port(), 50001);
+                let e = s.read(&mut [0u8; 8]).await.unwrap_err();
+                assert_eq!(e.kind(), io::ErrorKind::ConnectionReset);
+            }
+            // another app, the same address
+            let port = 50100 + round;
+            let h = app.dial(port);
+            app.steps(20, &mut io).await;
+            assert_eq!(app.s(h).state(), State::Established);
+            let mut s = accept.try_recv().expect("announced");
+            assert_eq!(s.src.port(), port);
+            app.s(h).send_slice(b"mine").unwrap();
+            app.steps(10, &mut io).await;
+            let mut b = [0u8; 8];
+            assert_eq!(s.read(&mut b).await.unwrap(), 4);
+            assert!(accept.try_recv().is_err(), "a stream nobody opened");
+            if round % 3 == 0 {
+                app.s(h).abort(); // ports and sockets are used again in every order
+            }
+            app.steps(10, &mut io).await;
+        }
+    }
+
+    /// The app sends everything and closes; the server ends its side before all of it was read.
+    #[tokio::test]
+    async fn what_the_app_sent_before_closing_arrives() {
+        let (mut app, mut io, mut accept) = start();
+        let h = app.dial(50300);
+        app.steps(20, &mut io).await;
+        let mut st = accept.try_recv().unwrap();
+        st.write_all(b"bye").await.unwrap();
+        st.shutdown().await.unwrap();
+        let data: Vec<u8> = (0..60_000u32).map(|i| (i % 253) as u8).collect();
+        let mut sent = 0;
+        while sent < data.len() {
+            sent += app.s(h).send_slice(&data[sent..]).unwrap();
+            app.step(&mut io).await;
+        }
+        app.s(h).close();
+        app.steps(100, &mut io).await;
+        let mut got = Vec::new();
+        st.read_to_end(&mut got).await.unwrap();
+        assert!(got == data, "{} of {} bytes", got.len(), data.len());
+    }
+
+    /// A slow reader must get everything, however long after the other side has finished.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_app_gets_the_rest() {
+        let (mut app, mut io, mut accept) = start();
+        let h = app.dial(50400);
+        app.steps(20, &mut io).await;
+        let mut st = accept.try_recv().unwrap();
+        let data = vec![7u8; 120_000];
+        st.write_all(&data).await.unwrap();
+        drop(st); // the server is done
+        app.steps(50, &mut io).await;
+        tokio::time::sleep(Duration::from_secs(200)).await; // the app is paused
+        let mut got = 0;
+        for _ in 0..3000 {
+            app.step(&mut io).await;
+            while app.s(h).can_recv() {
+                got += app.s(h).recv(|b| (b.len(), b.len())).unwrap();
+            }
+        }
+        assert_eq!(got, data.len());
+    }
+
+    /// Speed of the stack alone, and with many idle connections beside: `cargo test --release -p kelp-core stack_speed -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore]
+    async fn stack_speed() {
+        for idle in [0u16, 300] {
+            for down in [false, true] {
+                let p = new(9000).unwrap();
+                tokio::spawn(p.stack.run());
+                let (mut app, mut io, mut accept) = (App::new(9000), (p.input, p.output), p.accept);
+                let mut others = Vec::new();
+                for i in 0..idle {
+                    app.dial(30000 + i);
+                    if i % 20 == 19 {
+                        app.steps(10, &mut io).await;
+                    }
+                }
+                app.steps(20, &mut io).await;
+                while let Ok(s) = accept.try_recv() {
+                    others.push(s);
+                }
+                // the idle ones live in a set nobody polls: only the stack under test carries them
+                let idle_set = std::mem::replace(&mut app.set, SocketSet::new(vec![]));
+                let h = app.dial(29999);
+                app.steps(20, &mut io).await;
+                let mut st = accept.try_recv().unwrap();
+                let total = 400_000_000usize;
+                let t = tokio::spawn(async move {
+                    let mut b = vec![0u8; 32 * 1024];
+                    let mut n = 0;
+                    while n < total {
+                        n += if down { st.write(&b).await.unwrap() } else { st.read(&mut b).await.unwrap() };
+                    }
+                    st
+                });
+                let t0 = std::time::Instant::now();
+                let junk = vec![1u8; 65536];
+                let mut moved = 0usize;
+                while moved < total {
+                    app.step(&mut io).await;
+                    let s = app.s(h);
+                    if down {
+                        while s.can_recv() {
+                            moved += s.recv(|b| (b.len(), b.len())).unwrap();
+                        }
+                    } else if s.can_send() {
+                        moved += s.send_slice(&junk).unwrap();
+                    }
+                }
+                let sec = t0.elapsed().as_secs_f64();
+                println!("{idle} idle beside, {}: {:.0} Mbit/s", if down { "down" } else { "up" }, total as f64 * 8.0 / sec / 1e6);
+                t.abort();
+                drop((others, idle_set));
+            }
+        }
+    }
 }
