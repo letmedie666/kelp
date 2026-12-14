@@ -2,7 +2,6 @@ package app.kelp.client
 
 import android.app.Application
 import android.content.Context
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
@@ -10,14 +9,15 @@ class KelpApp : Application() {
     override fun onCreate() {
         super.onCreate()
         ctx = applicationContext
-        if (Build.VERSION.SDK_INT < 29) revive()
+        revive()
     }
 
     /**
-     * The VPN was on when the process was killed: it goes on. [Keeper] is there for that, but Android 9
-     * stops it the moment it brings it back (an app in the background may not have such a service).
-     * The process it was brought back with stays, though. Not twice in a minute: if it is the VPN
-     * that kills the process, the user must get a chance to open the app and pick another server.
+     * The VPN was on when the process was killed: whatever starts a new one, the VPN goes on. [Keeper]
+     * is there for that, but some versions of Android (9, 12) stop it the moment they bring it back,
+     * because the app is in the background; the process it was brought back with stays, though.
+     * Not twice in a minute: if it is the VPN that kills the process, the user must get a chance to
+     * open the app and pick another server.
      */
     private fun revive() {
         val store = Store(this)

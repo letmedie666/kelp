@@ -35,9 +35,11 @@ class Keeper : Service() {
     }
 }
 
-/** A new version of Kelp was installed over a running one, which ended its VPN: go on with the new one. */
-class Updated : BroadcastReceiver() {
+/** A new version of Kelp was installed over a running one, or the phone was restarted: the VPN that was on goes on. */
+class Comeback : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && Store(ctx).wanted) runCatching { KelpVpn.start(ctx) }
+        val ours = intent.action == Intent.ACTION_MY_PACKAGE_REPLACED || intent.action == Intent.ACTION_BOOT_COMPLETED
+        // (after a restart an always-on VPN may have been started by the system already)
+        if (ours && Store(ctx).wanted && !KelpVpn.state.value.active) runCatching { KelpVpn.start(ctx) }
     }
 }

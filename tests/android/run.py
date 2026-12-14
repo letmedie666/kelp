@@ -54,11 +54,15 @@ def prefs(bypass=(), links=(LINK,), **extra):
     x += "".join(f'<boolean name="{k}" value="{str(v).lower()}" />\n' for k, v in fl.items())
     x += '<int name="pick_index" value="0" />\n<set name="bypass_apps">\n' + "".join(f"<string>{b}</string>\n" for b in bypass) + "</set>\n</map>\n"
     open("prefs.xml", "w", encoding="utf-8").write(x)
-    sh(f"am force-stop {PKG}")
-    time.sleep(1)
     adb("push", "prefs.xml", "/data/local/tmp/prefs.xml")
     owner = sh(f"stat -c %u:%g {DATA}")
-    sh(f"mkdir -p {DATA}/shared_prefs && cp /data/local/tmp/prefs.xml {DATA}/shared_prefs/kelp.xml && chown -R {owner} {DATA}/shared_prefs && chmod 660 {DATA}/shared_prefs/kelp.xml && restorecon -R {DATA}/shared_prefs")
+    # The shade starts the app again for its button, with the old settings in memory: so in one go, and
+    # whatever was started meanwhile goes as well.
+    stop = f"am force-stop {PKG}; sleep 0.5; "
+    sh(f"{stop}mkdir -p {DATA}/shared_prefs && cp /data/local/tmp/prefs.xml {DATA}/shared_prefs/kelp.xml && chown -R {owner} {DATA}/shared_prefs && chmod 660 {DATA}/shared_prefs/kelp.xml && restorecon -R {DATA}/shared_prefs; kill -9 $(pidof {PKG})")
+    time.sleep(0.5)
+    if sh(f"cat {DATA}/shared_prefs/kelp.xml").count("bypass_apps") != 1 or any(b not in sh(f"cat {DATA}/shared_prefs/kelp.xml") for b in bypass):
+        raise SystemExit("the settings did not stay")
 
 
 def nodes(again=False):
@@ -332,20 +336,35 @@ def main():
     r = sh("/data/local/tmp/probe tcp 198.51.100.10 80")  # root is in the VPN
     report("the VPN still works after all that", "TUNNEL" in r, r)
 
-    print("== always-on VPN after a reboot", flush=True)
+    def reboot():
+        time.sleep(6)  # the system writes its settings with a delay
+        sh("sync")
+        adb("reboot")
+        time.sleep(10)
+        adb("wait-for-device", timeout=180)
+        until(lambda: sh("getprop sys.boot_completed") == "1", 180)
+        adb("root")
+        time.sleep(3)
+        adb("wait-for-device")
+
+    print("== a reboot", flush=True)
     prefs()
     open_app()
-    connect()  # so that it is the phone's VPN app
+    b = connect()
+    reboot()
+    s = until(lambda: up() and works(), 120); report("the VPN that was on is on again", s is not None, f"{s} s after the boot")
+    if s is None:
+        why("app.kelp.client|Background start|not allowed")
+
+    print("== always-on VPN after a reboot", flush=True)
+    sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+    open_app()
+    if up():
+        tap(big_button() or b)  # off, so that only the system can bring it back
+        time.sleep(2)
+    print("      switched off:", not up(), flush=True)
     sh(f"settings put secure always_on_vpn_app {PKG}; settings put secure always_on_vpn_lockdown 0")
-    time.sleep(6)  # the system writes its settings with a delay
-    sh("sync")
-    adb("reboot")
-    time.sleep(10)
-    adb("wait-for-device", timeout=180)
-    until(lambda: sh("getprop sys.boot_completed") == "1", 180)
-    adb("root")
-    time.sleep(3)
-    adb("wait-for-device")
+    reboot()
     s = until(lambda: up() and works(), 120); report("is on by itself", s is not None, f"{s} s after the boot")
     if s is None:
         shot("always_on")
