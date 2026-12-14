@@ -1,0 +1,50 @@
+# The first start of the app as a new user has it, with the real free plan. By hand only: every run
+# takes one free plan. The log shows server names and results, never links or keys.
+name: live
+
+on:
+  push:
+    branches: ["live/**"]
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Run of the android workflow to take the APK from (empty: the last good one)"
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          R="${{ inputs.run }}"
+          [ -n "$R" ] || R=$(gh run list --repo "${{ github.repository }}" -w android -s success -L 1 --json databaseId -q '.[0].databaseId')
+          gh run download "$R" --repo "${{ github.repository }}" -n apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          gcc -O2 -static -o probe tests/android/probe.c
+      - name: Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 tests/android/live.py app-x86_64-release.apk out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live
+          path: out

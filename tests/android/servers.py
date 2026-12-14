@@ -20,6 +20,17 @@ class Web(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        left = int(self.headers["Content-Length"])
+        while left:
+            d = self.rfile.read(min(left, 1 << 20))
+            if not d:
+                return
+            left -= len(d)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"got it")
+
     def log_message(self, *a):
         print("http", self.path, flush=True)
 

@@ -41,14 +41,16 @@ Checksums: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0
 
 ## Features
 
-- One-tap connect
+- One-tap connect, also from the Android quick settings
 - Subscriptions from any provider, with traffic left and expiry date from `subscription-userinfo`
 - Split routing: Russian sites and IPs can go direct
-- Android: the whole phone through the VPN, per-app exclusions, custom DNS, IPv6
-- Desktop: system proxy or all traffic through TUN
-- Light and dark themes, accent colour
+- Android: the whole phone through the VPN, per-app exclusions, custom DNS, IPv6, always-on VPN
+- An excluded app cannot learn the VPN server's address, even by binding to `tun0` itself: Kelp checks the owner of every connection
+- Moving from Wi-Fi to mobile data: connections start afresh at once, the VPN stays up
+- Desktop: system proxy or all traffic through TUN, tray icon, start with the system
+- Two dark themes, accent color
 
-To add a provider, open Profiles → Add profile and paste the subscription link. Plain configs work too: `vless://`, `trojan://`, `ss://`, `hy2://`, `wg://` links, one per line or as a base64 list. On Android a subscription can be opened with a `kelp://add/<subscription url>` link.
+To add a provider, open Profiles, press "+" and paste the subscription link. Plain configs work too: `vless://`, `trojan://`, `ss://`, `hy2://`, `wg://` links, one per line or as a base64 list. On Android a server's link opens right from a chat, a subscription with a `kelp://add/<subscription url>` link.
 
 ## Protocols
 
@@ -56,8 +58,8 @@ To add a provider, open Profiles → Add profile and paste the subscription link
 |---|---|
 | VLESS | TCP, WebSocket, HTTPUpgrade, gRPC, XHTTP · TLS, REALITY, XTLS Vision |
 | Trojan | TCP, WebSocket, HTTPUpgrade, gRPC, XHTTP · TLS |
-| Shadowsocks | AEAD, 2022 |
-| Hysteria 2 | Salamander, pinSHA256 · port-range links (connects to the first port) |
+| Shadowsocks | AEAD, 2022 (several users on one port too) |
+| Hysteria 2 | Salamander, pinSHA256, port hopping (`mport`) |
 | WireGuard | userspace, no driver · pre-shared key, reserved (WARP) |
 | SOCKS5 | TCP and UDP · username and password |
 | olcRTC | Android only |
@@ -66,7 +68,7 @@ To add a provider, open Profiles → Add profile and paste the subscription link
 
 **macOS will not open the app.** The build is not signed by Apple. On first launch, go to System Settings → Privacy & Security → Open Anyway.
 
-**Whole-computer mode does not start.** TUN needs admin rights. On Windows run Kelp as administrator, on macOS and Linux with `sudo`. System proxy mode works without them.
+**Whole-computer mode does not start.** TUN needs admin rights. On Windows Kelp asks for them itself, on macOS and Linux start it with `sudo`. The system proxy works without them.
 
 **On Linux, sites do not go through the VPN in proxy mode.** Kelp sets the system proxy by itself only in GNOME and KDE. Elsewhere, point your browser or system at SOCKS5 or HTTP `127.0.0.1:2080`. The address is shown at the bottom of the settings screen.
 
@@ -74,11 +76,13 @@ To add a provider, open Profiles → Add profile and paste the subscription link
 
 ```sh
 cargo test -p kelp-core                  # core tests
-./build-android.sh 0.7.0                 # arm64 and armv7 APKs into dist/
+./build-android.sh 0.8.0                 # arm64 and armv7 APKs into dist/
 cargo build --release -p kelp-desktop    # desktop app
 ```
 
 Android needs the Android SDK, NDK 27 and `cargo-ndk`. Linux and macOS are built in GitHub Actions.
+
+The checks run there too: [every protocol](tests/interop.py) against real Xray, sing-box and Hysteria servers, [the app on an Android emulator](tests/android/run.py) (including attempts to get into the VPN from outside, network changes and a killed process) and [the program on Windows](tests/windows/run.py).
 
 | Folder | Contents |
 |---|---|

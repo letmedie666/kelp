@@ -1,0 +1,32 @@
+# Every protocol against the real servers (Xray, sing-box, Hysteria), all on the runner itself.
+name: interop
+
+on:
+  push:
+    branches: [main, next]
+    paths: ["crates/core/**", "tests/interop.py", ".github/workflows/interop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  interop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Core tests
+        run: cargo test -q -p kelp-core
+      - name: Client
+        run: cargo build -p kelp
+      - name: Servers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo XTLS/Xray-core --pattern Xray-linux-64.zip && unzip -q Xray-linux-64.zip -d xray
+          gh release download --repo SagerNet/sing-box --pattern 'sing-box-*-linux-amd64.tar.gz' && tar -xzf sing-box-*-linux-amd64.tar.gz && mv sing-box-*/sing-box sb
+          gh release download --repo apernet/hysteria --pattern hysteria-linux-amd64 && chmod +x hysteria-linux-amd64 xray/xray
+      - name: All protocols
+        run: python3 tests/interop.py target/debug/kelp xray/xray sb hysteria-linux-amd64

@@ -1,6 +1,7 @@
 package app.kelp.client
 
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
@@ -31,5 +32,12 @@ class Keeper : Service() {
         if (Store(this).wanted && !KelpVpn.state.value.active) runCatching { KelpVpn.start(this) }
         stopSelf() // the VPN, once it is up, starts a new one
         return START_NOT_STICKY
+    }
+}
+
+/** A new version of Kelp was installed over a running one, which ended its VPN: go on with the new one. */
+class Updated : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED && Store(ctx).wanted) runCatching { KelpVpn.start(ctx) }
     }
 }

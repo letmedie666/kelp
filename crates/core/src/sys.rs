@@ -106,10 +106,10 @@ pub fn tcp_socket(sa: &SocketAddr) -> io::Result<tokio::net::TcpSocket> {
     if !sa.ip().is_loopback() {
         bind_if(&s, sa.is_ipv6())?;
     }
-    // Data nobody confirms for half a minute means the line is dead. The system itself would wait for
-    // a quarter of an hour, and the app's connection would hang as long.
+    // Data nobody confirms for a minute and a half means the line is dead. The system itself would
+    // wait for a quarter of an hour, and the app's connection would hang as long.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    let _ = s.set_tcp_user_timeout(Some(std::time::Duration::from_secs(30)));
+    let _ = s.set_tcp_user_timeout(Some(std::time::Duration::from_secs(90)));
     s.set_nonblocking(true)?;
     let std: std::net::TcpStream = s.into();
     Ok(tokio::net::TcpSocket::from_std_stream(std))

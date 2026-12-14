@@ -1060,10 +1060,11 @@ fn to_front() {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow};
-        let title: Vec<u16> = "Kelp\0".encode_utf16().collect();
-        // SAFETY: a NUL-terminated title; a missing window is a null handle, which the call ignores.
+        // the class too: a folder named "Kelp" open in Explorer has the same title
+        let (class, title): (Vec<u16>, Vec<u16>) = ("Window Class\0".encode_utf16().collect(), "Kelp\0".encode_utf16().collect());
+        // SAFETY: NUL-terminated strings; a missing window is a null handle, which the call ignores.
         unsafe {
-            SetForegroundWindow(FindWindowW(std::ptr::null(), title.as_ptr()));
+            SetForegroundWindow(FindWindowW(class.as_ptr(), title.as_ptr()));
         }
     }
 }

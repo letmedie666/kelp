@@ -140,8 +140,14 @@ def connect():
 
 
 def probe(kind, dev="", ip=FAR, port=None):
-    port = port or {"tcp": 80, "udp": 9002, "big": 9002, "dns": 53}[kind]
-    return as_shell(f"/data/local/tmp/probe {kind} {ip} {port} {dev}")
+    port = port or {"tcp": 80, "get": 80, "put": 80, "udp": 9002, "big": 9002, "dns": 53}[kind]
+    return as_shell(f"/data/local/tmp/probe {kind} {ip} {port} {dev}", timeout=60)
+
+
+def cpu():
+    """Seconds of processor time Kelp has used so far."""
+    f = sh(f"cat /proc/$(pidof {PKG})/stat").rsplit(")", 1)[-1].split()
+    return (int(f[11]) + int(f[12])) / 100
 
 
 def works():
@@ -184,9 +190,17 @@ def main():
     r = probe("tcp"); report("the VPN survives it", up() and "TUNNEL" in r, r)
     vpn = next((l for l in sh("dumpsys connectivity").splitlines() if "VPN CONNECTED" in l or ("VPN" in l and "NOT_METERED" in l)), "")
     report("Wi-Fi under the VPN does not count as metered", "NOT_METERED" in vpn, "" if "NOT_METERED" in vpn else vpn[:300])
-    if not up() and b:
-        tap(b)
-        time.sleep(6)
+    down, put = probe("get"), probe("put")
+    report("speed: 40 MB down and up", "Mbit" in down and "Mbit" in put, f"{down} down, {put} up")
+    sh("input keyevent KEYCODE_HOME; input keyevent KEYCODE_SLEEP")
+    time.sleep(5)
+    c0 = cpu()
+    time.sleep(30)
+    used = (cpu() - c0) / 30 * 100
+    report("idle with the screen off: next to no processor time", used < 1.5, f"{used:.1f} %")
+    mem = re.search(r"TOTAL PSS:\s+(\d+)", sh(f"dumpsys meminfo {PKG}"))
+    print(f"      memory {int(mem[1]) // 1024 if mem else '?'} MB", flush=True)
+    sh("input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
 
     print("== network switch (Wi-Fi off, then on)", flush=True)
     sh("svc wifi disable")
@@ -201,6 +215,10 @@ def main():
     sh(f"kill -9 {old}")
     s = until(lambda: sh(f"pidof {PKG}") not in ("", old) and up() and works(), 60)
     report("the VPN comes back by itself", s is not None, f"{s} s")
+
+    print("== an update over the running app", flush=True)
+    adb("install", "-r", "-g", APK, timeout=180)
+    s = until(lambda: up() and works(), 60); report("the VPN goes on", s is not None, f"{s} s")
 
     print("== the quick settings button", flush=True)
     if not up():  # what follows does not depend on the last step
@@ -257,6 +275,22 @@ def main():
     r = probe("dns", "tun0", ip="8.8.8.8"); report("an excluded app cannot use tun0: dns 8.8.8.8", "ANSWER" not in r, r)
     report("the VPN is still up after all that", up())
 
+    print("== always-on VPN after a reboot", flush=True)
+    prefs()
+    open_app()
+    connect()  # so that it is the phone's VPN app
+    sh(f"settings put secure always_on_vpn_app {PKG}; settings put secure always_on_vpn_lockdown 0")
+    adb("reboot")
+    time.sleep(10)
+    adb("wait-for-device", timeout=180)
+    until(lambda: sh("getprop sys.boot_completed") == "1", 180)
+    adb("root")
+    time.sleep(3)
+    adb("wait-for-device")
+    s = until(lambda: up() and works(), 120); report("is on by itself", s is not None, f"{s} s after the boot")
+    sh("settings delete secure always_on_vpn_app")
+    sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
+
     print("== screens", flush=True)
     for lang, tabs in (("ru-RU", ("Профили", "Настройки", "Главная")), ("en-US", ("Profiles", "Settings", "Home"))):
         sh(f"cmd locale set-app-locales {PKG} --locales {lang}")
@@ -281,4 +315,5 @@ def main():
     sys.exit(0 if all(results) else 1)
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -99,7 +99,8 @@ open class Screens {
     }
     @Test fun edit() = shot("edit") { ProfileEdit(free, "", null, false, { _, _ -> }, {}, {}) }
     @Test fun editNew() = shot("edit_new") { ProfileEdit(null, "", "Не нашёл серверов, которые Kelp умеет открывать.", false, { _, _ -> }, {}, {}) }
-    @Test fun settings() = shot("settings", Tab.Settings) { SettingsScreen(Settings(), {}, {}, {}, {}, "0.8.0", "0.8.1") }
+    @Test fun settings() = shot("settings", Tab.Settings) { SettingsScreen(Settings(), {}, {}, {}, {}, "0.8.0") }
+    @Test fun settingsUpdate() = shot("settings_update", Tab.Settings) { SettingsScreen(Settings(), {}, {}, {}, {}, "0.8.0", "0.8.1") }
     @Test fun dns() = shot("dns") { DnsScreen("1.1.1.1", {}, {}) }
     @Test fun dnsCustom() = shot("dns_custom") { DnsScreen("76.76.2.0", {}, {}) }
     @Test fun apps() = shot("apps") { AppsScreen(emptySet(), {}, {}, true) }
