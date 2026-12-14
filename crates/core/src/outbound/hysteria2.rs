@@ -330,14 +330,20 @@ struct Conn {
     sessions: Sessions,
     /// Packets that had come in when it was looked at, and when that number last grew.
     heard: std::sync::Mutex<(u64, std::time::Instant)>,
+    /// When the phone was awake last, in milliseconds of `sys::world` (looked at every ten seconds).
+    awake: Arc<std::sync::atomic::AtomicU64>,
     _ctrl: quinn::SendStream,
     _ep: quinn::Endpoint,
 }
 
 impl Conn {
     /// Nothing comes in although something should (there is a keepalive every ten seconds): the
-    /// path is dead, only QUIC does not say so for half a minute.
+    /// path is dead, only QUIC does not say so for half a minute. Or the phone has slept, and the
+    /// server has forgotten the connection.
     fn silent(&self) -> bool {
+        if slept(self.awake.load(std::sync::atomic::Ordering::Relaxed)) {
+            return true;
+        }
         let n = self.conn.stats().udp_rx.datagrams;
         let mut g = self.heard.lock().unwrap();
         if n != g.0 {
@@ -345,6 +351,19 @@ impl Conn {
         }
         g.1.elapsed() > Duration::from_secs(13)
     }
+}
+
+const AWAKE: Duration = Duration::from_secs(10);
+const IDLE: Duration = Duration::from_secs(30);
+
+fn world_ms() -> u64 {
+    crate::sys::world().as_millis() as u64
+}
+
+/// The phone looked at the clock `since` and should have every `AWAKE`, but slept longer than
+/// either side keeps a silent connection.
+fn slept(since: u64) -> bool {
+    world_ms().saturating_sub(since) > (AWAKE + IDLE).as_millis() as u64
 }
 
 impl Drop for Conn {
@@ -378,7 +397,7 @@ impl Hysteria2 {
         let qc = quinn::crypto::rustls::QuicClientConfig::try_from(tls).map_err(other)?;
         let mut client = quinn::ClientConfig::new(Arc::new(qc));
         let mut tc = quinn::TransportConfig::default();
-        tc.max_idle_timeout(Some(Duration::from_secs(30).try_into().unwrap()));
+        tc.max_idle_timeout(Some(IDLE.try_into().unwrap()));
         tc.keep_alive_interval(Some(Duration::from_secs(10)));
         tc.stream_receive_window((2u32 << 20).into());
         // For all streams together there is no limit: a video on pause keeps what was sent to it, and
@@ -490,8 +509,23 @@ impl Hysteria2 {
                 }
             }
         });
+        let awake = Arc::new(std::sync::atomic::AtomicU64::new(world_ms()));
+        let (c4, a2) = (conn.clone(), awake.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = c4.closed() => return,
+                    _ = tokio::time::sleep(AWAKE) => {}
+                }
+                if slept(a2.swap(world_ms(), std::sync::atomic::Ordering::Relaxed)) {
+                    // its tunnels end now, and the apps connect again, instead of hanging on it
+                    log::info!("hysteria2: the device slept, the connection is gone");
+                    return c4.close(0u32.into(), b"");
+                }
+            }
+        });
         let heard = std::sync::Mutex::new((conn.stats().udp_rx.datagrams, std::time::Instant::now()));
-        Ok(Conn { conn, network, sessions, heard, _ctrl: ctrl, _ep: ep })
+        Ok(Conn { conn, network, sessions, heard, awake, _ctrl: ctrl, _ep: ep })
     }
 
     async fn get_conn(&self) -> io::Result<(quinn::Connection, Sessions)> {

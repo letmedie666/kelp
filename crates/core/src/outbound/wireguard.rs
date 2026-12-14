@@ -292,6 +292,7 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
     // rekeying and the like, nothing finer than seconds
     let mut timer = tokio::time::interval(Duration::from_secs(1));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut awake = crate::sys::world();
     // Kick off the handshake. Waits until the socket can send: a fresh one says "not now" to
     // `try_send`, and the next attempt would come only five seconds later.
     let hello = {
@@ -372,9 +373,12 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
                 inner.net.lock().unwrap().poll();
             }
             _ = timer.tick() => {
+                // After a sleep the server may not accept the old keys any more: new ones at once,
+                // instead of finding out by its silence.
+                let slept = crate::sys::world().saturating_sub(std::mem::replace(&mut awake, crate::sys::world())) > Duration::from_secs(60);
                 let p = {
                     let mut t = inner.tunn.lock().unwrap();
-                    match t.update_timers(&mut out) {
+                    match if slept { t.format_handshake_initiation(&mut out, true) } else { t.update_timers(&mut out) } {
                         TunnResult::WriteToNetwork(p) => { mark(p, inner.reserved); Some(p.to_vec()) }
                         _ => None,
                     }

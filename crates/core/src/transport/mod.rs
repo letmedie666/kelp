@@ -70,7 +70,7 @@ async fn connect(sa: std::net::SocketAddr) -> io::Result<(TcpStream, Duration)> 
 struct Resolved {
     addr: Addr,
     ips: Vec<std::net::SocketAddr>,
-    at: std::time::Instant,
+    at: Duration,
     /// Look it up again at the next use, whatever its age (the network has changed).
     stale: bool,
     refreshing: bool,
@@ -106,7 +106,7 @@ async fn resolve_all(addr: &Addr) -> io::Result<Vec<std::net::SocketAddr>> {
     let hit = {
         let mut r = RESOLVED.lock().unwrap();
         r.iter_mut().find(|e| &e.addr == addr).map(|e| {
-            let refresh = (e.stale || e.at.elapsed() >= FRESH) && !e.refreshing;
+            let refresh = (e.stale || crate::sys::world().saturating_sub(e.at) >= FRESH) && !e.refreshing;
             if refresh {
                 e.refreshing = true;
             }
@@ -125,10 +125,10 @@ async fn resolve_all(addr: &Addr) -> io::Result<Vec<std::net::SocketAddr>> {
                     match got {
                         Ok(ips) => {
                             e.ips = ips;
-                            e.at = std::time::Instant::now();
+                            e.at = crate::sys::world();
                         }
                         // keep the old address; try again in a minute
-                        Err(_) => e.at = std::time::Instant::now().checked_sub(FRESH - Duration::from_secs(60)).unwrap_or(e.at),
+                        Err(_) => e.at = crate::sys::world().checked_sub(FRESH - Duration::from_secs(60)).unwrap_or(e.at),
                     }
                 }
             });
@@ -141,7 +141,7 @@ async fn resolve_all(addr: &Addr) -> io::Result<Vec<std::net::SocketAddr>> {
         if r.len() >= 256 {
             r.remove(0);
         }
-        r.push(Resolved { addr: addr.clone(), ips: ips.clone(), at: std::time::Instant::now(), stale: false, refreshing: false });
+        r.push(Resolved { addr: addr.clone(), ips: ips.clone(), at: crate::sys::world(), stale: false, refreshing: false });
     }
     Ok(ips)
 }

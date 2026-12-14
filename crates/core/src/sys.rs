@@ -5,6 +5,28 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
+/// Time since the device was started, sleep included. `Instant` stands still while the device
+/// sleeps; the servers and the routers on the way do not, and forget connections meanwhile.
+pub fn world() -> std::time::Duration {
+    #[cfg(unix)]
+    {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+        // SAFETY: writes one timespec, which is right here.
+        let t = unsafe {
+            let mut t: libc::timespec = std::mem::zeroed();
+            libc::clock_gettime(CLOCK, &mut t);
+            t
+        };
+        std::time::Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    }
+    #[cfg(windows)]
+    // SAFETY: no arguments.
+    std::time::Duration::from_millis(unsafe { windows_sys::Win32::System::SystemInformation::GetTickCount64() })
+}
+
 /// Hours, minutes and seconds of a moment on this device's clock.
 pub fn local_time(t: std::time::SystemTime) -> (u32, u32, u32) {
     let unix = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) as i64;

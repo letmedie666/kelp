@@ -40,7 +40,9 @@ const ANSWER: Duration = Duration::from_secs(6);
 /// on it would hang for many minutes. A PING without any sign of life after it closes the
 /// connection, and the next tunnel dials a fresh one.
 struct Live {
-    t0: std::time::Instant,
+    /// By the clock that goes on while the phone sleeps: after a long sleep the line has to be
+    /// checked, however little the phone noticed of it.
+    t0: Duration,
     /// When something came in last, and since when an answer is awaited (0: it is not). Both in
     /// milliseconds since `t0`, plus one.
     heard: AtomicU64,
@@ -60,7 +62,7 @@ struct Live {
 impl Live {
     fn new() -> Live {
         Live {
-            t0: std::time::Instant::now(),
+            t0: crate::sys::world(),
             heard: AtomicU64::new(1),
             asked: AtomicU64::new(0),
             signs: AtomicUsize::new(0),
@@ -73,7 +75,7 @@ impl Live {
         }
     }
     fn now(&self) -> u64 {
-        self.t0.elapsed().as_millis() as u64 + 1
+        crate::sys::world().saturating_sub(self.t0).as_millis() as u64 + 1
     }
     /// Something came in: whatever it is, the line works.
     fn hear(&self) {
