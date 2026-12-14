@@ -18,7 +18,8 @@ required-features = ["shots"]
 
 [dependencies]
 kelp-core = { path = "../core" }
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "accessibility", "system-tray"] }
+# (unstable-winit-030: the dark title bar and the place of the window; it may change in 1.20)
+slint = { version = "~1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-skia", "accessibility", "system-tray", "unstable-winit-030"] }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "signal"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -63,7 +63,13 @@ object Olc {
             // keep the Go engine small: it collects more often instead of growing
             app.kelp.olc.mobile.Mobile.setMemoryLimit(64L shl 20)
         }
-        enter(c)
+        again = false
+        while (true) {
+            val err = runCatching { enter(c) }.exceptionOrNull() ?: return
+            // cut short because the phone moved to another network: once more on that one
+            if (call !== c || !again) throw err
+            again = false
+        }
     }
 
     private fun enter(c: Call) {

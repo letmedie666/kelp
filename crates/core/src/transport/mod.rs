@@ -30,12 +30,11 @@ pub async fn tcp_dial(addr: &Addr) -> io::Result<(TcpStream, Duration)> {
     for (i, sa) in ips[..n].iter().enumerate() {
         // others are waiting behind it: a silent address gets less time
         let limit = if i + 1 < n { Duration::from_secs(3) } else { CONNECT_TIMEOUT };
-        let t0 = std::time::Instant::now();
         let r = tokio::time::timeout(limit, connect(*sa)).await;
         match r {
-            Ok(Ok(s)) => {
+            Ok(Ok((s, took))) => {
                 let _ = s.set_nodelay(true);
-                return Ok((s, t0.elapsed()));
+                return Ok((s, took));
             }
             Ok(Err(e)) => last = Some(e),
             Err(_) => last = Some(io::Error::new(io::ErrorKind::TimedOut, format!("connect {addr} timed out"))),
@@ -47,8 +46,12 @@ pub async fn tcp_dial(addr: &Addr) -> io::Result<(TcpStream, Duration)> {
 
 /// One connection can get stuck on the way (a lost packet, a broken path) while another, from another
 /// port, goes through. So after a second and a half without an answer one more starts beside it.
-async fn connect(sa: std::net::SocketAddr) -> io::Result<TcpStream> {
-    let dial = || async move { crate::sys::tcp_socket(&sa)?.connect(sa).await };
+/// The time is that of the one that made it: one round trip.
+async fn connect(sa: std::net::SocketAddr) -> io::Result<(TcpStream, Duration)> {
+    let dial = || async move {
+        let t0 = std::time::Instant::now();
+        crate::sys::tcp_socket(&sa)?.connect(sa).await.map(|s| (s, t0.elapsed()))
+    };
     let first = dial();
     tokio::pin!(first);
     tokio::select! {

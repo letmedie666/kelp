@@ -8,6 +8,22 @@ pub fn invalid<E: std::fmt::Display>(e: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, e.to_string())
 }
 
+/// An address out on the internet, as opposed to the local network, this machine, or a group.
+pub fn is_public(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::*;
+    match ip {
+        V4(a) => {
+            let o = a.octets();
+            let shared = o[0] == 100 && o[1] & 0xC0 == 64; // the provider's own, 100.64.0.0/10
+            !(a.is_private() || a.is_loopback() || a.is_link_local() || a.is_multicast() || a.is_broadcast() || a.is_unspecified() || shared)
+        }
+        V6(a) => match a.to_ipv4_mapped() {
+            Some(v4) => is_public(V4(v4)),
+            None => !(a.is_loopback() || a.is_unspecified() || a.is_multicast() || a.segments()[0] & 0xFE00 == 0xFC00 || a.segments()[0] & 0xFFC0 == 0xFE80),
+        },
+    }
+}
+
 pub fn hex_decode(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
     if s.len() % 2 != 0 {
@@ -93,6 +109,15 @@ pub fn b64_encode_url(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_addresses() {
+        for a in ["8.8.8.8", "100.128.0.1", "2001:4860:4860::8888", "::ffff:8.8.8.8"] {
+            assert!(is_public(a.parse().unwrap()), "{a}");
+        }
+        for a in ["192.168.1.1", "10.0.0.1", "172.19.0.1", "127.0.0.1", "169.254.1.1", "224.0.0.251", "255.255.255.255", "100.64.0.1", "::1", "fe80::1", "fdfe::1", "ff02::fb", "::ffff:10.0.0.1"] {
+            assert!(!is_public(a.parse().unwrap()), "{a}");
+        }
+    }
     #[test]
     fn b64_roundtrip() {
         let d = b"hello world!?";

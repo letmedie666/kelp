@@ -62,10 +62,14 @@ fun Profiles(
                 launch {
                     delays[l] = turns.withPermit {
                         withContext(Dispatchers.IO) {
-                            // a call room cannot be tried without joining it: only through the live tunnel
-                            if (!l.startsWith("olcrtc://")) Core.urlTest(l)
-                            else if (vpn is VpnState.On && list.resolve(pick)?.second?.link == l) Core.tunnelPing()
-                            else UNKNOWN
+                            when {
+                                // The one in use through its live tunnel: a second connection with the same
+                                // keys would push the first one out (WireGuard).
+                                vpn is VpnState.On && list.resolve(pick)?.second?.link == l -> Core.tunnelPing()
+                                // a call room cannot be tried without joining it
+                                l.startsWith("olcrtc://") -> UNKNOWN
+                                else -> Core.urlTest(l)
+                            }
                         }
                     }
                 }

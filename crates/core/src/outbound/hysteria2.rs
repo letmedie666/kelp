@@ -332,6 +332,13 @@ struct Conn {
     _ep: quinn::Endpoint,
 }
 
+impl Drop for Conn {
+    fn drop(&mut self) {
+        // The two tasks that read from it hold it too: it would never end by itself.
+        self.conn.close(0u32.into(), b"");
+    }
+}
+
 pub struct Hysteria2 {
     server: Addr,
     sni: String,
@@ -484,10 +491,9 @@ impl Hysteria2 {
             Err(e) => return Err(g.failed.set(e)),
         };
         let q = (c.conn.clone(), c.sessions.clone());
-        if let Some(old) = g.conn.replace(c) {
-            // Made on another network: what still runs on it would hang until QUIC gives up (30 s).
-            old.conn.close(0u32.into(), b"");
-        }
+        // The old one was made on another network. Its end closes what still runs on it: that would
+        // hang until QUIC gives up (30 s).
+        g.conn = Some(c);
         Ok(q)
     }
 }

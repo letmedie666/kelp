@@ -82,6 +82,16 @@ struct App {
     ping: AtomicI64,
     /// The local proxy's port in this session: the usual one, or a free one if that is taken.
     port: AtomicU64,
+    /// The server in use and the way through it.
+    live: Mutex<Option<Live>>,
+}
+
+#[derive(Clone)]
+struct Live {
+    session: u64,
+    link: String,
+    rt: tokio::runtime::Handle,
+    via: Arc<dyn kelp_core::outbound::Outbound>,
 }
 
 fn system_is_russian() -> bool {
@@ -634,6 +644,17 @@ impl App {
         let cfg = kelp_core::config::parse(&cfg_json.to_string()).map_err(|e| e.to_string())?;
         let engine = kelp_core::engine::Engine::new(&cfg).map_err(|e| e.to_string())?;
         let proxy = engine.outbound("proxy").map_err(|e| e.to_string())?;
+        struct Forget<'a>(&'a App, u64);
+        impl Drop for Forget<'_> {
+            fn drop(&mut self) {
+                let mut g = self.0.live.lock().unwrap();
+                if g.as_ref().is_some_and(|l| l.session == self.1) {
+                    *g = None;
+                }
+            }
+        }
+        *self.live.lock().unwrap() = Some(Live { session: id, link: server.link.clone(), rt: tokio::runtime::Handle::current(), via: proxy.clone() });
+        let _forget = Forget(self, id);
 
         // Pre-flight: nothing on the PC changes unless the server answers (with TUN the engine does this itself).
         if s.mode == Mode::Proxy {
@@ -926,10 +947,7 @@ impl App {
                 let (sem, me2) = (sem.clone(), me.clone());
                 set.spawn(async move {
                     let _permit = sem.acquire().await;
-                    let ms = match kelp_core::tools::outbound_from_link(&l) {
-                        Ok(ob) => kelp_core::tools::ping_test(&ob).await.map(|d| d.as_millis() as i64).unwrap_or(-1),
-                        Err(_) => -1,
-                    };
+                    let ms = me2.delay(&l).await;
                     me2.pings.lock().unwrap().insert(l, ms);
                     me2.refresh();
                 });
@@ -938,6 +956,21 @@ impl App {
             me.testing.store(false, Relaxed);
             me.refresh();
         });
+    }
+
+    /// Delay through a server, ms (-1: no answer). The one in use is asked through its live
+    /// connection: a second one with the same keys would push the first one out (WireGuard).
+    async fn delay(&self, link: &str) -> i64 {
+        let on = matches!(*self.state.lock().unwrap(), VState::On(_));
+        let live = self.live.lock().unwrap().clone().filter(|l| on && l.link == link);
+        let d = match live {
+            Some(l) => l.rt.spawn(async move { kelp_core::tools::ping_test(&l.via).await.ok() }).await.ok().flatten(),
+            None => match kelp_core::tools::outbound_from_link(link) {
+                Ok(ob) => kelp_core::tools::ping_test(&ob).await.ok(),
+                Err(_) => None,
+            },
+        };
+        d.map_or(-1, |d| d.as_millis().max(1) as i64)
     }
 
     /// The free plan (10 GB a month): fetched once by itself, after that by the button.
@@ -1069,28 +1102,41 @@ fn to_front() {
     }
 }
 
+/// The screen without the taskbar (left, top, width, height in pixels) and its scale.
+#[cfg(windows)]
+fn work_area() -> Option<([i32; 4], f32)> {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: writes one RECT, which is right here.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut RECT as *mut _, 0) } != 0;
+    // SAFETY: no arguments.
+    let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+    (ok && scale > 0.0).then_some(([r.left, r.top, r.right - r.left, r.bottom - r.top], scale))
+}
+
 /// How high the window can be: a 15-inch laptop at 150 % has only 720 points, part of them under the taskbar.
 fn window_height() -> f32 {
     #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
-        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        // SAFETY: writes one RECT, which is right here.
-        let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut RECT as *mut _, 0) } != 0;
-        // SAFETY: no arguments.
-        let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
-        if ok && scale > 0.0 {
-            // the title bar and a little air
-            return ((r.bottom - r.top) as f32 / scale - 44.0).clamp(540.0, 760.0);
-        }
-        760.0
-    }
+    // the title bar and a little air
+    return work_area().map_or(760.0, |([_, _, _, h], scale)| (h as f32 / scale - 44.0).clamp(540.0, 760.0));
     #[cfg(not(windows))]
-    {
-        700.0
+    700.0
+}
+
+/// Dark like everything in it, also where the system is light; and in the middle of the screen:
+/// Windows by itself puts windows in a cascade, the lower part of ours under the taskbar.
+fn window_look(a: slint::winit_030::winit::window::WindowAttributes) -> slint::winit_030::winit::window::WindowAttributes {
+    let a = a.with_theme(Some(slint::winit_030::winit::window::Theme::Dark));
+    #[cfg(windows)]
+    if let Some(([x, y, w, h], scale)) = work_area() {
+        // with the frame and the title bar
+        let (our_w, our_h) = ((420.0 + 16.0) * scale, (window_height() + 39.0) * scale);
+        let at = (x + (w - our_w as i32) / 2, y + ((h - our_h as i32) / 2).max(0));
+        return a.with_position(slint::winit_030::winit::dpi::PhysicalPosition::new(at.0, at.1));
     }
+    a
 }
 
 #[cfg(windows)]
@@ -1201,7 +1247,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // Skia: anti-aliased shapes and text (the default renderer looked jagged on some screens).
-    let _ = slint::BackendSelector::new().renderer_name("skia".into()).select();
+    let _ = slint::BackendSelector::new().renderer_name("skia".into()).with_winit_window_attributes_hook(window_look).select();
     let ui = AppWindow::new()?;
     // Only works after the first component exists (before it, Slint picks the regional-format
     // locale by itself, which may differ from the UI language the rest of Kelp follows).
@@ -1228,6 +1274,7 @@ fn main() -> Result<(), slint::PlatformError> {
         last: Mutex::new((0, 0, Instant::now())),
         ping: AtomicI64::new(0),
         port: AtomicU64::new(0),
+        live: Mutex::new(None),
     });
     let a = app.clone();
     one.listen(move |word| match word {

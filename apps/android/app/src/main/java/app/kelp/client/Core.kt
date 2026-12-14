@@ -53,9 +53,10 @@ object Core {
      * An app the user excluded (or one in a work profile) can still bind a socket to the VPN interface
      * by name; nothing in its packets gives it away, and it would learn the server's address. The
      * system names the owner of a connection only if the VPN applies to that app, so "nobody" means no.
+     * Android 8 and 9 have no such question to ask, see [Owners].
      */
     @JvmStatic fun allowed(tcp: Boolean, src: ByteArray, srcPort: Int, dst: ByteArray, dstPort: Int): Boolean {
-        if (Build.VERSION.SDK_INT < 29) return true // cannot be asked; kernels that old want root for the trick
+        if (Build.VERSION.SDK_INT < 29) return Owners.allowed(tcp, src, srcPort, dst, dstPort)
         return runCatching {
             val uid = KelpApp.ctx.getSystemService(ConnectivityManager::class.java).getConnectionOwnerUid(
                 if (tcp) OsConstants.IPPROTO_TCP else OsConstants.IPPROTO_UDP,

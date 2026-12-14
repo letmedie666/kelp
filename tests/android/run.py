@@ -139,9 +139,9 @@ def connect():
     return b
 
 
-def probe(kind, dev="", ip=FAR, port=None):
-    port = port or {"tcp": 80, "get": 80, "put": 80, "udp": 9002, "big": 9002, "dns": 53}[kind]
-    return as_shell(f"/data/local/tmp/probe {kind} {ip} {port} {dev}", timeout=60)
+def probe(kind, dev="", ip=FAR, port=None, own=""):
+    port = port or {"tcp": 80, "get": 80, "put": 80, "storm": 80, "udp": 9002, "udpif": 9002, "big": 9002, "dns": 53}[kind]
+    return as_shell(f"/data/local/tmp/probe {kind} {ip} {port} {dev} {own}", timeout=60)
 
 
 def cpu():
@@ -308,7 +308,19 @@ def main():
         r = probe(kind, "tun0"); report(f"an excluded app cannot use tun0: {kind}", "TUNNEL" not in r, r)
     r = probe("dns", "tun0", ip="172.19.0.2"); report("an excluded app cannot use tun0: dns", "ANSWER" not in r, r)
     r = probe("dns", "tun0", ip="8.8.8.8"); report("an excluded app cannot use tun0: dns 8.8.8.8", "ANSWER" not in r, r)
-    report("the VPN is still up after all that", up())
+    r = probe("udpif", "tun0"); report("nor with IP_UNICAST_IF", "TUNNEL" not in r, r)
+    # the port of an app in the VPN (its socket is an IPv6 one, so both can have it)
+    held = subprocess.Popen(["adb", "shell", "/data/local/tmp/probe hold fdfe:dcba:9876::1 47123"])
+    time.sleep(2)
+    r = probe("udp", "tun0", own=47123); report("nor with the port of an app that may", "TUNNEL" not in r and "in use" not in r, r)
+    held.kill()
+    r = probe("udp", "tun0", own=5353); report("nor with the shared port of mDNS", "TUNNEL" not in r, r)
+    before = sh(f"pidof {PKG}")
+    r = probe("storm", "tun0")
+    time.sleep(2)
+    report("connections given up at once do not end the VPN", up() and sh(f"pidof {PKG}") == before, r)
+    r = sh("/data/local/tmp/probe tcp 198.51.100.10 80")  # root is in the VPN
+    report("the VPN still works after all that", "TUNNEL" in r, r)
 
     print("== always-on VPN after a reboot", flush=True)
     prefs()

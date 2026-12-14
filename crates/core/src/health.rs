@@ -99,6 +99,10 @@ async fn probe_for(ob: &Arc<dyn Outbound>, limit: Duration) -> io::Result<()> {
 
 /// Runs until connectivity is lost for good; returns the reason.
 pub async fn watchdog(h: &Health, ob: Arc<dyn Outbound>) -> io::Error {
+    watch(h, ob, crate::net::online).await
+}
+
+async fn watch(h: &Health, ob: Arc<dyn Outbound>, online: fn() -> bool) -> io::Error {
     let mut misses = 0u32;
     let mut network = crate::net::generation();
     loop {
@@ -125,7 +129,7 @@ pub async fn watchdog(h: &Health, ob: Arc<dyn Outbound>) -> io::Error {
                 misses = 0;
             }
             // The device has no network at all: nothing to fall back to, nothing leaks. Wait for it.
-            Err(e) if offline(&e) => {
+            Err(e) if offline(&e) || !online() => {
                 misses = 0;
                 tokio::time::sleep(RETRY).await;
             }
@@ -184,7 +188,7 @@ mod tests {
         let h = Health::default();
         h.attempt();
         let t0 = tokio::time::Instant::now();
-        let e = watchdog(&h, Arc::new(Dead)).await;
+        let e = watch(&h, Arc::new(Dead), || true).await;
         assert_eq!(e.kind(), io::ErrorKind::NotConnected);
         let t = t0.elapsed();
         assert!(t >= LIMIT && t < Duration::from_secs(60), "after {t:?}");
@@ -197,7 +201,24 @@ mod tests {
             h.attempt();
             h.ok();
         }
-        let r = tokio::time::timeout(Duration::from_secs(86_400), watchdog(&h, Arc::new(Dead))).await;
+        let r = tokio::time::timeout(Duration::from_secs(86_400), watch(&h, Arc::new(Dead), || true)).await;
         assert!(r.is_err(), "a day without trouble and it gave up");
+    }
+
+    /// Protocols over UDP (and a call's local port) only time out when the phone has no network.
+    /// That must not turn the VPN off: the traffic would go around it once the network is back.
+    #[tokio::test(start_paused = true)]
+    async fn watchdog_waits_without_a_network() {
+        struct Silent;
+        #[async_trait::async_trait]
+        impl Outbound for Silent {
+            async fn connect_tcp(&self, _: &Addr, _: &[u8]) -> io::Result<crate::stream::BoxStream> {
+                std::future::pending().await
+            }
+        }
+        let h = Health::default();
+        h.attempt();
+        let r = tokio::time::timeout(Duration::from_secs(3600), watch(&h, Arc::new(Silent), || false)).await;
+        assert!(r.is_err(), "an hour in the underground and it gave up");
     }
 }

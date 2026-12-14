@@ -67,6 +67,13 @@ impl Device for VirtDev {
     }
 }
 
+/// smoltcp's clock. It stands still while the phone sleeps, like the timers: by the wall clock every
+/// idle connection would be found dead the moment the phone wakes up.
+fn clock() -> SInstant {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    SInstant::from_micros(START.elapsed().as_micros() as i64)
+}
+
 struct Net {
     iface: Interface,
     sockets: SocketSet<'static>,
@@ -76,7 +83,7 @@ struct Net {
 
 impl Net {
     fn poll(&mut self) {
-        self.iface.poll(SInstant::now(), &mut self.dev, &mut self.sockets);
+        self.iface.poll(clock(), &mut self.dev, &mut self.sockets);
     }
 }
 
@@ -94,6 +101,12 @@ struct Inner {
 
 pub struct WireGuard(Arc<Inner>);
 
+impl Drop for WireGuard {
+    fn drop(&mut self) {
+        self.0.notify.notify_one(); // the driver looks whether anybody is left
+    }
+}
+
 fn key32(s: &str, what: &str) -> io::Result<[u8; 32]> {
     b64_decode(s).and_then(|v| <[u8; 32]>::try_from(v).ok()).ok_or_else(|| invalid(format!("wireguard: bad {what}")))
 }
@@ -107,7 +120,7 @@ impl WireGuard {
         let tunn = Tunn::new(sk, pk, psk, keepalive, crate::crypto::random_u32() >> 8, None);
         let mtu = if c.mtu == 0 { 1408 } else { c.mtu as usize };
         let mut dev = VirtDev { rx: VecDeque::new(), tx: VecDeque::new(), mtu };
-        let mut iface = Interface::new(IfConfig::new(HardwareAddress::Ip), &mut dev, SInstant::now());
+        let mut iface = Interface::new(IfConfig::new(HardwareAddress::Ip), &mut dev, clock());
         iface.set_any_ip(false);
         let (mut v4, mut v6) = (None, None);
         if c.local_address.is_empty() {
@@ -276,7 +289,8 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
     let mut link = Link::new(sock);
     let mut rbuf = vec![0u8; 65536];
     let mut out = vec![0u8; 65536 + 32];
-    let mut timer = tokio::time::interval(Duration::from_millis(250));
+    // rekeying and the like, nothing finer than seconds
+    let mut timer = tokio::time::interval(Duration::from_secs(1));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Kick off the handshake. Waits until the socket can send: a fresh one says "not now" to
     // `try_send`, and the next attempt would come only five seconds later.
@@ -294,6 +308,11 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
         link.send(&p).await;
     }
     loop {
+        // The outbound and all its connections are gone. Without this a server test would go on
+        // shaking hands for ever, and the server would mistake it for the real tunnel.
+        if Arc::strong_count(&inner) == 1 {
+            return;
+        }
         // flush packets produced by the stack
         loop {
             let pkt = inner.net.lock().unwrap().dev.tx.pop_front();
@@ -315,7 +334,7 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
         let delay = {
             let mut n = inner.net.lock().unwrap();
             let Net { iface, sockets, .. } = &mut *n;
-            iface.poll_delay(SInstant::now(), sockets).map(|d| Duration::from_micros(d.total_micros())).unwrap_or(Duration::from_secs(1))
+            iface.poll_delay(clock(), sockets).map_or(Duration::from_secs(60), |d| Duration::from_micros(d.total_micros()))
         };
         tokio::select! {
             r = link.sock.recv(&mut rbuf) => {
@@ -349,7 +368,7 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
             _ = tokio::task::yield_now(), if delay.is_zero() => {
                 inner.net.lock().unwrap().poll();
             }
-            _ = tokio::time::sleep(delay.min(Duration::from_millis(250))), if !delay.is_zero() => {
+            _ = tokio::time::sleep(delay), if !delay.is_zero() => {
                 inner.net.lock().unwrap().poll();
             }
             _ = timer.tick() => {
@@ -387,7 +406,7 @@ async fn driver(inner: Arc<Inner>, sock: tokio::net::UdpSocket) {
                 let now = std::time::Instant::now();
                 let Net { sockets, closing, .. } = &mut *n;
                 closing.retain(|(h, t)| {
-                    let done = sockets.get::<tcp::Socket>(*h).state() == tcp::State::Closed || now.duration_since(*t) > Duration::from_secs(30);
+                    let done = sockets.get::<tcp::Socket>(*h).state() == tcp::State::Closed || now.duration_since(*t) > Duration::from_secs(120);
                     if done {
                         sockets.remove(*h);
                     }
@@ -460,8 +479,9 @@ impl WgTcp {
         let mut n = self.inner.net.lock().unwrap();
         let s = n.sockets.get_mut::<tcp::Socket>(self.h);
         match s.state() {
-            tcp::State::Established => Poll::Ready(Ok(())),
-            tcp::State::Closed | tcp::State::TimeWait | tcp::State::Closing | tcp::State::CloseWait => {
+            // (CloseWait: the server has said all it had to say already)
+            tcp::State::Established | tcp::State::CloseWait => Poll::Ready(Ok(())),
+            tcp::State::Closed | tcp::State::TimeWait | tcp::State::Closing => {
                 Poll::Ready(Err(io::Error::new(io::ErrorKind::ConnectionRefused, "wireguard: connection refused")))
             }
             _ => {
@@ -485,7 +505,11 @@ impl AsyncRead for WgTcp {
             return Poll::Ready(Ok(()));
         }
         if !s.may_recv() {
-            return Poll::Ready(Ok(()));
+            // a connection that broke off must not look like one that ended
+            return Poll::Ready(match s.recv(|_| (0, ())) {
+                Err(tcp::RecvError::Finished) => Ok(()),
+                _ => Err(io::ErrorKind::ConnectionReset.into()),
+            });
         }
         s.register_recv_waker(cx.waker());
         Poll::Pending

@@ -40,6 +40,15 @@ pub fn dns() -> Vec<IpAddr> {
     DNS.lock().unwrap().clone()
 }
 
+/// Whether there is a way out at all (no Wi-Fi, no mobile data: there is none). Asks the routing
+/// table, sends nothing. Protocols over UDP do not notice it by themselves: they just hear nothing.
+pub fn online() -> bool {
+    ["1.1.1.1:53", "[2001:4860:4860::8888]:53"].iter().any(|a| {
+        let far: SocketAddr = a.parse().unwrap();
+        crate::sys::std_udp_socket(far.is_ipv6()).and_then(|s| s.connect(far)).is_ok()
+    })
+}
+
 /// Whether this network has IPv6 at all. Asks the routing table, sends nothing.
 pub fn has_ipv6() -> bool {
     let mut g = IPV6.lock().unwrap();

@@ -72,7 +72,11 @@ class KelpVpn : VpnService() {
     /** This run must end: the user disconnected, or another server waits. */
     @Volatile private var stopping = false
     /** Connect anew once the engine is down (another server, other settings). */
-    private var again = false
+    @Volatile private var again = false
+    /** Counts the launches: what an earlier one still has under way does not count any more. */
+    @Volatile private var run = 0
+    /** Number of the last start the system told us about. */
+    private var lastStart = 0
     /** The VPN was taken from us: not the user's wish, so worth a word. */
     private var revoked = false
     /** Failed starts in a row of an always-on VPN. */
@@ -94,13 +98,14 @@ class KelpVpn : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStart = startId
         if (intent?.action == ACTION_STOP) {
             disconnect()
             return START_NOT_STICKY
         }
         // no intent: the system had to kill the app and brings it back; go on if the VPN was on
         if (intent == null && !store.wanted) {
-            stopSelf()
+            stopSelf(startId)
             return START_NOT_STICKY
         }
         connect()
@@ -125,6 +130,7 @@ class KelpVpn : VpnService() {
         stopping = false
         again = false
         revoked = false
+        val mine = ++run
         val server = store.server() ?: return finish("")
         // also makes us the VPN app again if another one was in between
         if (prepare(this) != null) return finish("[permission]")
@@ -133,6 +139,9 @@ class KelpVpn : VpnService() {
         if (cm.activeNetwork == null) {
             _state.value = VpnState.Waiting
             nm.notify(STATUS, notification(t(R.string.state_waiting), null))
+            // The network may be there and only kept from us for a moment (a battery saver, right
+            // after a start in the background): nobody tells when that ends.
+            main.postDelayed(retry, 5_000)
             return
         }
         _state.value = VpnState.Connecting
@@ -140,7 +149,7 @@ class KelpVpn : VpnService() {
         val settings = store.settings
         val dns = dnsOf(cm.getLinkProperties(cm.activeNetwork))
         worker = Thread({
-            val err = runCatching { work(server, settings, dns) }.getOrElse { it.message ?: it.javaClass.simpleName }
+            val err = runCatching { work(server, settings, dns, mine) }.getOrElse { it.message ?: it.javaClass.simpleName }
             main.post { ended(err) }
         }, "kelp-core").apply { start() }
         main.removeCallbacks(watch)
@@ -148,7 +157,7 @@ class KelpVpn : VpnService() {
     }
 
     /** The engine's thread: returns "" or why the connection failed. */
-    private fun work(server: Server, s: Settings, dns: List<String>): String {
+    private fun work(server: Server, s: Settings, dns: List<String>, mine: Int): String {
         store.copyRules() // an update may start us (always-on) before the app's screen ever ran
         val room = OlcLink.parse(server.link)
         var socks: Socks? = null
@@ -160,7 +169,7 @@ class KelpVpn : VpnService() {
                 Olc.stay()
             }
             if (stopping) return ""
-            Core.tun = { openTun(s) }
+            Core.tun = { openTun(s, mine) }
             return Core.run(store.config(server.link, s, socks, dns))
         } finally {
             Core.tun = null
@@ -169,8 +178,9 @@ class KelpVpn : VpnService() {
     }
 
     /** The VPN interface for the engine (its thread). The server has answered by now. */
-    private fun openTun(s: Settings): Int {
+    private fun openTun(s: Settings, mine: Int): Int {
         if (stopping) return -1
+        if (Build.VERSION.SDK_INT < 29) Owners.outside = (s.bypassApps + packageName).mapNotNull { runCatching { packageManager.getPackageUid(it, 0) }.getOrNull() }.toSet()
         val b = Builder()
             .setSession("Kelp")
             .setMtu(Store.MTU)
@@ -189,6 +199,12 @@ class KelpVpn : VpnService() {
         (s.bypassApps + packageName).forEach { runCatching { b.addDisallowedApplication(it) } }
         val pfd = b.establish() ?: return -1
         synchronized(this) {
+            // The system can take its time. If the user has disconnected meanwhile, an interface with
+            // nobody behind it would cut the phone off.
+            if (mine != run || stopping && !again) {
+                pfd.close()
+                return -1
+            }
             held?.let { runCatching { it.close() } }
             held = pfd.dup()
         }
@@ -214,7 +230,12 @@ class KelpVpn : VpnService() {
         }
     }
 
-    private val retry = Runnable { if (worker == null) launch() }
+    private val retry = object : Runnable {
+        override fun run() {
+            if (worker != null) return
+            if (_state.value == VpnState.Waiting && cm.activeNetwork == null) main.postDelayed(this, 5_000) else launch()
+        }
+    }
 
     private fun disconnect() {
         store.wanted = false
@@ -264,17 +285,19 @@ class KelpVpn : VpnService() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         // The phone is without the VPN now and its owner is not looking at Kelp: say so.
         if (err.isNotEmpty() && !MainActivity.visible) nm.notify(ALERT, alert(explain(err)))
-        stopSelf()
+        stopSelf(lastStart) // unless "connect" was pressed again in this very moment
     }
 
-    /** Another VPN app took over, or the VPN was switched off in the system settings. */
+    /** Another VPN app took over, or the VPN was switched off in the system settings. Comes on any thread. */
     override fun onRevoke() {
-        store.wanted = false
-        again = false
-        main.removeCallbacks(retry)
-        if (worker == null) return finish("[revoked]")
-        revoked = true
-        end()
+        main.post {
+            store.wanted = false
+            again = false
+            main.removeCallbacks(retry)
+            if (worker == null) return@post finish("[revoked]")
+            revoked = true
+            end()
+        }
     }
 
     override fun onDestroy() {
@@ -300,6 +323,10 @@ class KelpVpn : VpnService() {
     private val net = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             if (_state.value == VpnState.Waiting && worker == null) launch()
+        }
+
+        override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
+            if (!blocked) onAvailable(network)
         }
 
         // Wi-Fi to mobile data, another Wi-Fi, a new address from the operator: connections made
