@@ -13,9 +13,9 @@ on:
         required: false
         default: ""
       macos:
-        description: "Mac to build on (GitHub runs short of some: macos-latest, macos-15-intel)"
+        description: "Mac to build on (macos-latest is Apple silicon: GitHub often has none free)"
         required: false
-        default: macos-latest
+        default: macos-15-intel
 
 permissions:
   contents: write
@@ -62,7 +62,7 @@ jobs:
         run: gh release upload "${{ inputs.release || github.ref_name }}" "$PKG" --clobber
 
   macos:
-    runs-on: ${{ inputs.macos || 'macos-latest' }}
+    runs-on: ${{ inputs.macos || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
