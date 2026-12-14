@@ -113,6 +113,11 @@ def big_button():
     return max(sq, key=lambda b: b[2] - b[0]) if sq else None
 
 
+def why(words, n=25):
+    """What the phone's own log says about a failure."""
+    print("      " + sh(f"logcat -d -v time | grep -E '{words}' | tail -{n}").replace("\n", "\n      "), flush=True)
+
+
 def up():
     # not by name: between two servers the old interface stays until the new one is there, and that is tun1
     return "172.19.0.1" in sh("ip -4 addr")
@@ -251,6 +256,10 @@ def main():
     sh(f"kill -9 {old}")
     s = until(lambda: sh(f"pidof {PKG}") not in ("", old) and up() and works(), 60)
     report("the VPN comes back by itself", s is not None, f"{s} s")
+    if s is None:
+        print("      pid", old, "->", sh(f"pidof {PKG}"), "up", up(), flush=True)
+        why("app.kelp.client|Background start|not allowed")
+        shot("not_back")
 
     print("== an update over the running app", flush=True)
     adb("install", "-r", "-g", APK, timeout=180)
@@ -341,7 +350,7 @@ def main():
     if s is None:
         shot("always_on")
         print("      setting:", sh("settings get secure always_on_vpn_app"), flush=True)
-        print("      " + sh("logcat -d | grep -E ' (Vpn|VpnManagerService|kelp|AndroidRuntime) *:|KelpVpn' | tail -25").replace("\n", "\n      "), flush=True)
+        why(" (Vpn|VpnManagerService|kelp|AndroidRuntime) *:|KelpVpn")
     sh("settings delete secure always_on_vpn_app")
     sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")
 
