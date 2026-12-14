@@ -8,10 +8,16 @@ export global Pal {
     in-out property <color> surface: #15302A;
     in-out property <color> line: #244640;
     in-out property <color> text: #E4EEE8;
-    in-out property <color> muted: #8BA59B;
+    in-out property <color> muted: #8FAA9F;
     in-out property <color> error: #F0806E;
     out property <color> good: #7BC67B;
     out property <color> amber: #F5B83D;
+    /// A quiet fill in the accent color: the picked row, small actions.
+    out property <color> tint: self.kelp.with-alpha(0.13);
+    /// Under the mouse.
+    out property <color> hover: self.text.with-alpha(0.05);
+    out property <length> side: 20px;
+    out property <length> inset: 18px;
 }
 
 export struct ServerItem { name: string, protocol: string, selected: bool, index: int, ping: string, ping-tone: int }
@@ -19,8 +25,11 @@ export struct LockedItem { name: string, protocol: string }
 export struct ProfileItem { id: string, name: string, info: string, problem: string, expanded: bool, servers: [ServerItem], locked: [LockedItem], buy: string }
 export struct PlanInfo { show: bool, has-traffic: bool, left-text: string, fraction: float, traffic-alert: bool, has-date: bool, date-title: string, date: string, date-alert: bool }
 export struct DnsItem { ip: string, name: string, selected: bool }
+export struct ThemeItem { name: string, deep: color, text: color, muted: color, accent: color }
 
-component Label inherits Text {
+// ---------- text ----------
+
+component Body inherits Text {
     color: Pal.text;
     font-size: 15px;
     font-weight: 500;
@@ -28,145 +37,233 @@ component Label inherits Text {
     vertical-alignment: center;
 }
 
-component Muted inherits Text {
+component Small inherits Text {
     color: Pal.muted;
     font-size: 13px;
     overflow: elide;
-    wrap: word-wrap;
+}
+
+component Section inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> first;
+    padding-left: Pal.inset; padding-right: Pal.inset;
+    height: root.first ? 22px : 44px;
+    Text { text: root.text; color: Pal.muted; font-size: 12.5px; font-weight: 500; vertical-alignment: bottom; overflow: elide; }
+}
+
+/// A note under a group or a field.
+component Note inherits HorizontalLayout {
+    in property <string> text;
+    in property <color> ink: Pal.muted;
+    padding-left: Pal.inset; padding-right: Pal.inset;
+    Text { text: root.text; color: root.ink; font-size: 13px; wrap: word-wrap; }
+}
+
+// ---------- icons: strokes on a 24-unit grid, one weight ----------
+
+component Icon inherits Path {
+    viewbox-width: 24; viewbox-height: 24;
+    width: 20px; height: 20px;
+    stroke: Pal.text;
+    stroke-width: self.width * 1.9 / 24;
+    stroke-line-cap: round;
+}
+
+component ChevronIcon inherits Icon { stroke: Pal.muted; commands: "M 9.5 6 L 15.5 12 L 9.5 18"; }
+component DownIcon inherits Icon {
+    in property <bool> open;
+    stroke: Pal.muted;
+    commands: root.open ? "M 6 14.5 L 12 8.5 L 18 14.5" : "M 6 9.5 L 12 15.5 L 18 9.5";
+}
+component BackIcon inherits Icon { width: 22px; height: 22px; commands: "M 11 5.5 L 4.5 12 L 11 18.5 M 4.5 12 L 19.5 12"; }
+component PlusIcon inherits Icon { width: 22px; height: 22px; commands: "M 12 5 L 12 19 M 5 12 L 19 12"; }
+component CheckIcon inherits Icon { width: 22px; height: 22px; stroke: Pal.kelp; commands: "M 5 12.6 L 9.8 17.4 L 19 7.4"; }
+component PencilIcon inherits Icon {
+    commands: "M 4 20 L 4.9 15.6 L 15.7 4.8 Q 17.1 3.4 18.5 4.8 L 19.2 5.5 Q 20.6 6.9 19.2 8.3 L 8.4 19.1 Z M 13.6 6.9 L 17.1 10.4";
+}
+component LockIcon inherits Icon {
+    stroke: Pal.muted;
+    commands: "M 7.6 10.5 L 16.4 10.5 Q 19 10.5 19 13.1 L 19 17.4 Q 19 20 16.4 20 L 7.6 20 Q 5 20 5 17.4 L 5 13.1 Q 5 10.5 7.6 10.5 Z M 8 10.5 L 8 8 C 8 2.7 16 2.7 16 8 L 16 10.5";
+}
+
+component TabIcon inherits Icon {
+    in property <int> kind;
+    width: 23px; height: 23px;
+    commands: kind == 0 ? "M 4 11 L 12 4 L 20 11 L 20 18.2 Q 20 20 18.2 20 L 5.8 20 Q 4 20 4 18.2 Z M 9.5 20 L 9.5 14.5 L 14.5 14.5 L 14.5 20"
+        : kind == 1 ? "M 6.6 10 L 17.4 10 Q 20 10 20 12.6 L 20 17.4 Q 20 20 17.4 20 L 6.6 20 Q 4 20 4 17.4 L 4 12.6 Q 4 10 6.6 10 Z M 6 7 L 18 7 M 8.5 4 L 15.5 4"
+        : "M 4 6 L 13 6 M 18 6 L 20 6 M 13 6 A 2.5 2.5 0 1 0 18 6 A 2.5 2.5 0 1 0 13 6 M 4 12 L 6 12 M 11 12 L 20 12 M 6 12 A 2.5 2.5 0 1 0 11 12 A 2.5 2.5 0 1 0 6 12 M 4 18 L 11.5 18 M 16.5 18 L 20 18 M 11.5 18 A 2.5 2.5 0 1 0 16.5 18 A 2.5 2.5 0 1 0 11.5 18";
+}
+
+/// An arc running round: something is being done.
+component Spinner inherits Path {
+    width: 20px; height: 20px;
+    viewbox-width: 24; viewbox-height: 24;
+    stroke: Pal.kelp;
+    stroke-width: self.width * 2.4 / 24;
+    stroke-line-cap: round;
+    private property <angle> a: animation-tick() / 900ms * 360deg;
+    MoveTo { x: 12 + 8 * cos(root.a); y: 12 + 8 * sin(root.a); }
+    ArcTo { x: 12 + 8 * cos(root.a + 260deg); y: 12 + 8 * sin(root.a + 260deg); radius-x: 8; radius-y: 8; sweep: true; large-arc: true; }
+}
+
+component RefreshIcon inherits Rectangle {
+    in property <bool> busy;
+    width: 22px; height: 22px;
+    if !root.busy : Icon { width: 22px; height: 22px; commands: "M 18.58 14.39 A 7 7 0 1 1 18.06 8.5 M 18.4 4 L 18.4 8.6 L 13.8 8.6"; }
+    if root.busy : Spinner { width: 22px; height: 22px; stroke: Pal.text; }
+}
+
+component Arrow inherits Icon {
+    in property <bool> down;
+    width: 17px; height: 17px;
+    stroke: Pal.kelp;
+    stroke-width: 1.8px;
+    commands: down ? "M 12 4 L 12 20 M 5.5 13.4 L 12 20 L 18.5 13.4" : "M 12 20 L 12 4 M 5.5 10.6 L 12 4 L 18.5 10.6";
+}
+
+// ---------- groups of rows ----------
+
+component Group inherits Rectangle {
+    background: Pal.surface;
+    border-radius: 20px;
+    clip: true;
+    vertical-stretch: 0;
+    VerticalLayout { @children }
+}
+
+component Divider inherits HorizontalLayout {
+    padding-left: Pal.inset; padding-right: Pal.inset;
+    Rectangle { height: 1px; background: Pal.line.with-alpha(0.7); }
+}
+
+/// A row that can be clicked; the base of the others.
+component Row inherits Rectangle {
+    in property <string> label;
+    callback clicked;
+    min-height: 58px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    background: touch.has-hover ? Pal.hover : transparent;
+    animate background { duration: 120ms; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Texts inherits VerticalLayout {
+    in property <string> title;
+    in property <string> hint;
+    in property <color> ink: Pal.text;
+    horizontal-stretch: 1;
+    alignment: center;
+    spacing: 2px;
+    padding-top: 10px; padding-bottom: 10px;
+    Body { text: root.title; color: root.ink; }
+    if root.hint != "" : Small { text: root.hint; }
 }
 
 component Toggle inherits Rectangle {
     in property <bool> on;
-    width: 44px;
-    height: 26px;
-    border-radius: 13px;
+    width: 48px; height: 28px;
+    border-radius: 14px;
     background: on ? Pal.kelp : Pal.line;
-    animate background { duration: 200ms; }
+    animate background { duration: 180ms; }
     Rectangle {
-        x: root.on ? 20px : 2px;
-        animate x { duration: 200ms; easing: ease-out; }
-        y: 2px;
-        width: 22px;
-        height: 22px;
+        x: root.on ? 23px : 3px;
+        animate x { duration: 180ms; easing: ease-out; }
+        y: 3px;
+        width: 22px; height: 22px;
         border-radius: 11px;
         background: root.on ? Pal.deep : Pal.muted;
     }
 }
 
-component Card inherits Rectangle {
-    background: Pal.surface;
-    border-radius: 16px;
-}
-
-component ToggleRow inherits Card {
+component SwitchRow inherits Row {
     in property <string> title;
     in property <string> hint;
     in property <bool> on;
     callback toggled(bool);
-    height: 64px;
-    TouchArea { mouse-cursor: pointer; clicked => { root.toggled(!root.on); } }
+    label: root.title;
+    accessible-role: switch;
+    accessible-checked: root.on;
+    clicked => { root.toggled(!root.on); }
     HorizontalLayout {
-        padding-left: 18px; padding-right: 16px; spacing: 12px;
-        VerticalLayout {
-            alignment: center;
-            Label { text: root.title; }
-            Muted { text: root.hint; wrap: no-wrap; }
-        }
+        padding-left: Pal.inset; padding-right: Pal.inset; spacing: 16px;
+        Texts { title: root.title; hint: root.hint; }
         VerticalLayout { alignment: center; Toggle { on: root.on; } }
     }
 }
 
-component Chevron inherits Path {
-    in property <bool> back;
-    width: 14px; height: 14px;
-    viewbox-width: 14; viewbox-height: 14;
-    stroke: Pal.muted; stroke-width: 2px;
-    commands: back ? "M 9 2 L 4 7 L 9 12" : "M 5 2 L 10 7 L 5 12";
-}
-
-/// "v" when folded, "^" when open.
-component Fold inherits Path {
-    in property <bool> open;
-    width: 14px; height: 14px;
-    viewbox-width: 14; viewbox-height: 14;
-    stroke: Pal.muted; stroke-width: 2px;
-    commands: open ? "M 2.8 9 L 7 4.8 L 11.2 9" : "M 2.8 5 L 7 9.2 L 11.2 5";
-}
-
-component NavRow inherits Card {
+/// Leads somewhere; `value` is what is chosen there now.
+component LinkRow inherits Row {
     in property <string> title;
+    in property <string> hint;
     in property <string> value;
-    callback clicked;
-    height: 64px;
-    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    in property <color> ink: Pal.text;
+    label: root.title;
     HorizontalLayout {
-        padding-left: 18px; padding-right: 18px; spacing: 12px;
-        VerticalLayout {
-            alignment: center;
-            Label { text: root.title; }
-            Muted { text: root.value; wrap: no-wrap; }
-        }
-        VerticalLayout { alignment: center; Chevron { } }
+        padding-left: Pal.inset; padding-right: 13px; spacing: 6px;
+        Texts { title: root.title; hint: root.hint; ink: root.ink; }
+        if root.value != "" : Small { text: root.value; vertical-alignment: center; max-width: 170px; }
+        VerticalLayout { alignment: center; ChevronIcon { } }
     }
 }
 
-component Primary inherits Rectangle {
-    in property <string> text;
-    callback clicked;
-    height: 50px;
-    border-radius: 14px;
-    background: touch.has-hover ? Pal.kelp.brighter(8%) : Pal.kelp;
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    Text { text: root.text; color: Pal.deep; font-size: 15px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+/// One of several: the picked one is tinted and has a check.
+component ChoiceRow inherits Row {
+    in property <string> title;
+    in property <string> hint;
+    in property <bool> picked;
+    label: root.title;
+    min-height: 60px;
+    if root.picked : Rectangle { background: Pal.tint; }
+    HorizontalLayout {
+        padding-left: Pal.inset; padding-right: Pal.inset; spacing: 12px;
+        Texts { title: root.title; hint: root.hint; ink: root.picked ? Pal.kelp : Pal.text; }
+        @children
+        if root.picked : VerticalLayout { alignment: center; CheckIcon { } }
+    }
 }
 
-component Secondary inherits Rectangle {
-    in property <string> text;
-    callback clicked;
-    height: 50px;
-    border-radius: 14px;
-    background: touch.has-hover ? Pal.line : Pal.surface;
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    Text { text: root.text; color: Pal.text; font-size: 15px; horizontal-alignment: center; vertical-alignment: center; }
-}
+// ---------- controls ----------
 
-/// Destructive action: quieter than Primary on purpose (tonal fill, red text).
-component Danger inherits Rectangle {
-    in property <string> text;
-    callback clicked;
-    height: 50px;
-    border-radius: 14px;
-    background: touch.has-hover ? Pal.line : Pal.surface;
-    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    Text { text: root.text; color: Pal.error; font-size: 15px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
-}
-
-/// Round icon button on a tonal fill.
-component RoundButton inherits Rectangle {
-    in property <length> size: 40px;
-    in property <color> fill: Pal.surface;
-    in property <color> hover-fill: Pal.line;
-    in property <bool> enabled: true;
+component IconButton inherits Rectangle {
+    in property <length> size: 44px;
+    in property <color> fill: transparent;
+    in property <string> label;
     callback clicked;
     width: root.size; height: root.size;
     border-radius: root.size / 2;
-    background: rb.has-hover && root.enabled ? root.hover-fill : root.fill;
-    rb := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    background: touch.has-hover ? root.fill.mix(Pal.text, 0.9) : root.fill;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     @children
 }
 
-component Header inherits HorizontalLayout {
-    in property <string> title;
-    in property <bool> can-back;
-    callback back;
-    height: 56px;
-    spacing: 6px;
-    if root.can-back : VerticalLayout {
-        alignment: center;
-        RoundButton { clicked => { root.back(); } Chevron { back: true; } }
-    }
-    if root.can-back : Rectangle { width: 6px; }
-    Text { text: root.title; color: Pal.text; font-size: 22px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+component WideButton inherits Rectangle {
+    in property <string> text;
+    in property <color> fill: Pal.surface;
+    in property <color> ink: Pal.text;
+    in property <bool> busy;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 52px;
+    border-radius: 16px;
+    background: touch.has-hover && root.enabled ? root.fill.mix(Pal.text, 0.92) : root.fill;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { if (root.enabled && !root.busy) { root.clicked(); } }
+    touch := TouchArea { enabled: root.enabled && !root.busy; mouse-cursor: self.enabled ? pointer : default; clicked => { root.clicked(); } }
+    if !root.busy : Text { text: root.text; color: root.ink; font-size: 15px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+    if root.busy : Spinner { width: 22px; height: 22px; stroke: root.ink; }
+}
+
+component Primary inherits WideButton {
+    fill: root.enabled ? Pal.kelp : Pal.surface;
+    ink: root.enabled ? Pal.deep : Pal.muted;
 }
 
 /// Text field drawn by us (the system style would make it light grey in a light Windows theme).
@@ -174,27 +271,34 @@ component Field inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
     in property <bool> multi;
-    height: multi ? 120px : 46px;
-    border-radius: 12px;
+    /// A small button inside, at the end.
+    in property <string> action;
+    in property <bool> checked;
+    callback acted;
+    callback accepted;
+    height: multi ? 130px : 52px;
+    border-radius: 16px;
     background: Pal.surface;
-    border-width: 1px;
-    border-color: input.has-focus ? Pal.kelp.with-alpha(0.55) : Pal.surface;
+    border-width: 1.5px;
+    border-color: input.has-focus ? Pal.kelp.with-alpha(0.6) : Pal.surface;
+    animate border-color { duration: 120ms; }
     clip: true;
+    private property <length> room: root.width - 2 * Pal.inset - (root.action != "" ? 104px : root.checked ? 30px : 0px);
     if root.text == "" : Text {
-        x: 14px; y: root.multi ? 12px : 0px;
-        width: parent.width - 28px;
+        x: Pal.inset; y: root.multi ? 16px : 0px;
+        width: root.room;
         height: root.multi ? self.preferred-height : parent.height;
         text: root.placeholder; color: Pal.muted; font-size: 14px;
         vertical-alignment: center; overflow: elide;
     }
-    Flickable {
-        x: 14px; y: root.multi ? 12px : 0px;
-        width: parent.width - 28px;
-        height: root.multi ? parent.height - 24px : parent.height;
-        viewport-height: root.multi ? max(self.height, input.preferred-height) : self.height;
+    flick := Flickable {
+        x: Pal.inset; y: root.multi ? 16px : 0px;
+        width: root.room;
+        height: root.multi ? parent.height - 32px : parent.height;
+        content-height: root.multi ? max(self.height, input.preferred-height) : self.height;
         input := TextInput {
-            width: parent.width;
-            height: root.multi ? max(parent.height, self.preferred-height) : parent.height;
+            width: flick.width;
+            height: root.multi ? max(flick.height, self.preferred-height) : flick.height;
             text <=> root.text;
             color: Pal.text;
             font-size: 14px;
@@ -203,94 +307,132 @@ component Field inherits Rectangle {
             vertical-alignment: root.multi ? top : center;
             selection-background-color: Pal.kelp.with-alpha(0.35);
             selection-foreground-color: Pal.text;
+            accepted => { root.accepted(); }
         }
     }
-}
-
-component Pencil inherits Path {
-    width: 18px; height: 18px;
-    viewbox-width: 24; viewbox-height: 24;
-    stroke: Pal.muted; stroke-width: 1.8px;
-    commands: "M 4 20 L 4.6 15.6 L 15.4 4.8 Q 17 3.4 18.6 5 L 19 5.4 Q 20.6 7 19.2 8.6 L 8.4 19.4 Z M 13.6 6.6 L 17.4 10.4";
-}
-
-component LockIcon inherits Rectangle {
-    width: 16px; height: 16px;
-    Path {
-        width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-        stroke: Pal.muted; stroke-width: 1.6px;
-        commands: "M 4.6 8 L 4.6 5.4 A 3.4 3.8 0 0 1 11.4 5.4 L 11.4 8";
+    if root.action != "" : Rectangle {
+        x: parent.width - self.width - 7px; y: 7px;
+        width: 98px; height: 38px;
+        border-radius: 12px;
+        background: at.has-hover ? Pal.kelp.with-alpha(0.22) : Pal.tint;
+        at := TouchArea { mouse-cursor: pointer; clicked => { root.acted(); } }
+        Text { text: root.action; color: Pal.kelp; font-size: 13px; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
     }
-    Path {
-        width: 16px; height: 16px; viewbox-width: 16; viewbox-height: 16;
-        fill: Pal.muted;
-        commands: "M 4.6 7.2 L 11.4 7.2 Q 13.4 7.2 13.4 9.2 L 13.4 12.6 Q 13.4 14.6 11.4 14.6 L 4.6 14.6 Q 2.6 14.6 2.6 12.6 L 2.6 9.2 Q 2.6 7.2 4.6 7.2 Z";
+    if root.checked && root.action == "" : CheckIcon { x: parent.width - 40px; y: 15px; }
+}
+
+/// A page with a header that stays and a body that scrolls.
+component Header inherits HorizontalLayout {
+    in property <string> title;
+    in property <bool> can-back;
+    callback back;
+    height: 64px;
+    padding-left: root.can-back ? 12px : Pal.side;
+    padding-right: Pal.side;
+    spacing: 8px;
+    if root.can-back : VerticalLayout { alignment: center; IconButton { label: @tr("Back"); clicked => { root.back(); } BackIcon { } } }
+    Text { text: root.title; color: Pal.text; font-size: 24px; font-weight: 600; letter-spacing: -0.4px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+    @children
+}
+
+component Scroll inherits ScrollView {
+    vertical-stretch: 1;
+    horizontal-scrollbar-policy: always-off;
+    VerticalLayout {
+        alignment: start;
+        padding-left: Pal.side; padding-right: Pal.side; padding-top: 4px; padding-bottom: 24px;
+        @children
     }
 }
 
-/// The picked one of a list: filled accent dot, the rest hollow.
-component RadioDot inherits Rectangle {
-    in property <bool> on;
-    width: 12px; height: 12px;
-    border-radius: 6px;
-    background: on ? Pal.kelp : Pal.surface;
-    border-width: 1.5px;
-    border-color: on ? Pal.kelp : Pal.line;
-}
+// ---------- home ----------
 
-/// Our own line icons for the tabs.
-component TabIcon inherits Path {
-    in property <int> kind;
+component Power inherits Rectangle {
     in property <color> tint;
-    width: 22px; height: 22px;
-    viewbox-width: 24; viewbox-height: 24;
-    stroke: tint; stroke-width: 1.8px;
-    commands: kind == 0 ? "M 4 10.5 L 12 4 L 20 10.5 L 20 19 Q 20 20 19 20 L 5 20 Q 4 20 4 19 Z M 10 20 L 10 15 L 14 15 L 14 20"
-        : kind == 1 ? "M 6.5 9 L 17.5 9 Q 20 9 20 11.5 L 20 17.5 Q 20 20 17.5 20 L 6.5 20 Q 4 20 4 17.5 L 4 11.5 Q 4 9 6.5 9 Z M 6 6.5 L 18 6.5 M 8 4 L 16 4"
-        : "M 4 6 L 12.4 6 M 17.6 6 L 20 6 M 12.4 6 A 2.6 2.6 0 1 0 17.6 6 A 2.6 2.6 0 1 0 12.4 6 M 4 12 L 5.4 12 M 10.6 12 L 20 12 M 5.4 12 A 2.6 2.6 0 1 0 10.6 12 A 2.6 2.6 0 1 0 5.4 12 M 4 18 L 10.4 18 M 15.6 18 L 20 18 M 10.4 18 A 2.6 2.6 0 1 0 15.6 18 A 2.6 2.6 0 1 0 10.4 18";
-}
-
-/// A 90 degree arc running round (busy).
-component Spin inherits Path {
-    viewbox-width: 24; viewbox-height: 24;
-    stroke: Pal.kelp; stroke-width: 2px;
-    private property <angle> a: animation-tick() / 900ms * 360deg;
-    MoveTo { x: 12 + 8 * cos(root.a); y: 12 + 8 * sin(root.a); }
-    ArcTo { x: 12 + 8 * cos(root.a + 90deg); y: 12 + 8 * sin(root.a + 90deg); radius-x: 8; radius-y: 8; sweep: true; }
-}
-
-/// Circular "refresh" arrow; a running arc while busy.
-component RefreshIcon inherits Rectangle {
-    in property <bool> spinning;
-    width: 20px; height: 20px;
-    if !root.spinning : Path {
-        width: 20px; height: 20px; viewbox-width: 24; viewbox-height: 24;
-        stroke: Pal.text; stroke-width: 1.9px;
-        commands: "M 18.06 8.5 A 7 7 0 1 1 12 5";
+    Path {
+        width: parent.width * 0.3; height: self.width;
+        viewbox-width: 48; viewbox-height: 48;
+        stroke: root.tint;
+        stroke-width: self.width * 4.4 / 48;
+        stroke-line-cap: round;
+        commands: "M 13.07 12.02 A 17.8 17.8 0 1 0 34.93 12.02 M 24 4 L 24 23.2";
     }
-    if !root.spinning : Path {
-        width: 20px; height: 20px; viewbox-width: 24; viewbox-height: 24;
-        fill: Pal.text;
-        commands: "M 15.6 5 L 11 1.6 L 11 8.4 Z";
+}
+
+/// The connect button: a disc in a ring. While connecting an arc runs round the ring and the disc
+/// fills up with the real stages of the connection; connected, it is full.
+component Dial inherits Rectangle {
+    in property <length> size: 220px;
+    /// 0 off, 1 connecting, 2 on, 3 failed
+    in property <int> state;
+    in property <float> target;
+    in property <string> label;
+    callback clicked;
+    private property <float> level: root.target;
+    animate level { duration: 600ms; easing: ease-in-out; }
+    private property <length> disc: root.size * 0.885;
+    private property <bool> moving: root.state == 1;
+    private property <length> swell: root.moving ? root.size * 0.02 : 0px;
+    animate swell { duration: 500ms; }
+    width: root.size; height: root.size;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    // the ring
+    Rectangle {
+        border-radius: self.width / 2;
+        border-width: root.size * 0.0155;
+        border-color: root.state == 2 ? Pal.kelp.with-alpha(0.38) : Pal.line;
+        animate border-color { duration: 400ms; }
     }
-    if root.spinning : Spin { width: 20px; height: 20px; }
-}
+    if root.moving : Path {
+        private property <angle> a: animation-tick() / 1200ms * 360deg;
+        private property <float> r: 50 - 0.775;
+        viewbox-width: 100; viewbox-height: 100;
+        stroke: Pal.kelp; stroke-width: root.size * 0.0155; stroke-line-cap: round;
+        MoveTo { x: 50 + r * cos(a); y: 50 + r * sin(a); }
+        ArcTo { x: 50 + r * cos(a + 76deg); y: 50 + r * sin(a + 76deg); radius-x: r; radius-y: r; sweep: true; }
+    }
 
-/// Runs around the button while the connection is being made.
-component Ring inherits Path {
-    viewbox-width: 100; viewbox-height: 100;
-    stroke: Pal.kelp; stroke-width: 3px;
-    private property <angle> a: animation-tick() / 1100ms * 360deg;
-    MoveTo { x: 50 + 48.5 * cos(root.a); y: 50 + 48.5 * sin(root.a); }
-    ArcTo { x: 50 + 48.5 * cos(root.a + 80deg); y: 50 + 48.5 * sin(root.a + 80deg); radius-x: 48.5; radius-y: 48.5; sweep: true; }
-}
-
-component Arrow inherits Path {
-    in property <bool> down;
-    width: 14px; height: 14px;
-    viewbox-width: 14; viewbox-height: 14;
-    stroke: Pal.kelp; stroke-width: 2px;
-    commands: down ? "M 7 1.4 L 7 12.6 M 2.2 7.9 L 7 12.6 L 11.8 7.9" : "M 7 12.6 L 7 1.4 M 2.2 6.1 L 7 1.4 L 11.8 6.1";
+    // the disc and what fills it
+    Rectangle {
+        width: root.disc; height: root.disc;
+        border-radius: root.disc / 2;
+        background: touch.has-hover ? Pal.surface.mix(Pal.text, 0.95) : Pal.surface;
+        animate background { duration: 150ms; }
+        clip: true;
+        Power { width: root.disc; height: root.disc; tint: Pal.text; }
+        if root.level > 0.001 : Rectangle {
+            y: root.disc * (1 - root.level) - root.swell;
+            width: root.disc;
+            height: root.disc - self.y;
+            clip: true;
+            // two lengths of a wave slide by under the edge
+            Path {
+                private property <float> t: mod(animation-tick(), 1600ms) / 1600ms;
+                private property <float> w: self.width / 1px;
+                private property <float> h: self.height / 1px;
+                x: -root.disc * (root.moving ? self.t : 0);
+                y: 0;
+                width: root.disc * 2; height: max(0.5px, root.swell * 2);
+                viewbox-width: self.w; viewbox-height: self.h;
+                fill: Pal.kelp;
+                MoveTo { x: 0; y: h / 2; }
+                CubicTo { x: w / 4; y: h / 2; control-1-x: w * 0.09; control-1-y: -h / 6; control-2-x: w * 0.16; control-2-y: -h / 6; }
+                CubicTo { x: w / 2; y: h / 2; control-1-x: w * 0.34; control-1-y: h * 7 / 6; control-2-x: w * 0.41; control-2-y: h * 7 / 6; }
+                CubicTo { x: w * 3 / 4; y: h / 2; control-1-x: w * 0.59; control-1-y: -h / 6; control-2-x: w * 0.66; control-2-y: -h / 6; }
+                CubicTo { x: w; y: h / 2; control-1-x: w * 0.84; control-1-y: h * 7 / 6; control-2-x: w * 0.91; control-2-y: h * 7 / 6; }
+                LineTo { x: w; y: h; }
+                LineTo { x: 0; y: h; }
+                Close { }
+            }
+            Rectangle { y: root.swell * 2 - 1px; width: parent.width; height: parent.height + 2px; background: Pal.kelp; }
+            // the sign changes color where it is covered
+            Power { x: 0; y: -parent.y; width: root.disc; height: root.disc; tint: Pal.deep; }
+        }
+    }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 /// One direction of traffic: speed with an arrow, the total under it.
@@ -299,58 +441,44 @@ component Flow inherits VerticalLayout {
     in property <string> speed;
     in property <string> total;
     alignment: center;
-    spacing: 2px;
+    spacing: 3px;
     HorizontalLayout {
         alignment: center;
-        spacing: 8px;
+        spacing: 7px;
         VerticalLayout { alignment: center; Arrow { down: root.down; } }
-        Label { text: root.speed; }
+        Body { text: root.speed; }
     }
-    Muted { text: root.total; wrap: no-wrap; horizontal-alignment: center; }
+    Small { text: root.total; horizontal-alignment: center; }
 }
 
-/// Round connect button; the fill follows the real connection stages.
-component Connect inherits Rectangle {
-    in property <float> target;
-    callback clicked;
-    private property <float> fill: target;
-    animate fill { duration: 450ms; easing: ease-out; }
-    width: 200px; height: 200px;
-    border-radius: 100px;
-    clip: true;
-    background: Pal.surface;
-    border-width: 1px;
-    // a full circle has no dark rim
-    border-color: root.fill > 0.98 ? Pal.kelp : Pal.line;
-    Rectangle {
-        y: parent.height * (1 - root.fill);
-        width: parent.width;
-        height: parent.height * root.fill;
-        background: Pal.kelp;
+// ---------- tray ----------
+
+export component Tray inherits SystemTrayIcon {
+    in property <bool> active;
+    in property <string> status;
+    callback open();
+    callback toggle();
+    callback quit();
+    icon: root.active ? @image-url("tray-on.png") : @image-url("tray-off.png");
+    tooltip: "Kelp: " + root.status;
+    title: "";
+    clicked => { root.open(); }
+    Menu {
+        MenuItem { title: @tr("Open Kelp"); activated => { root.open(); } }
+        MenuItem { title: root.active ? @tr("Disconnect") : @tr("Connect"); activated => { root.toggle(); } }
+        MenuSeparator { }
+        MenuItem { title: @tr("Quit"); activated => { root.quit(); } }
     }
-    Path {
-        width: 56px; height: 56px;
-        viewbox-width: 48; viewbox-height: 48;
-        stroke: root.fill > 0.55 ? Pal.deep : Pal.text;
-        stroke-width: 5px;
-        commands: "M 15 12 A 16 16 0 1 0 33 12 M 24 5 L 24 22";
-    }
-    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-/// Section title in lists of settings.
-component Section inherits Text {
-    color: Pal.muted;
-    font-size: 13px;
-    height: 30px;
-    vertical-alignment: bottom;
-}
+// ---------- window ----------
 
 export component AppWindow inherits Window {
     title: "Kelp";
-    // fixed size: no resizing, no maximize
+    /// Less on a low screen (a 15-inch laptop at 150 % has only 720 points).
+    in property <length> win-height: 760px;
     width: 420px;
-    height: 760px;
+    height: root.win-height;
     background: Pal.deep;
     default-font-family: "Onest";
     icon: @image-url("icon.png");
@@ -360,7 +488,7 @@ export component AppWindow inherits Window {
     in property <float> fill;
     in property <string> status-title: @tr("Not connected");
     in property <string> status-sub: @tr("Click to connect");
-    in property <string> problem-text;       // why it does not work (shown in place of the traffic)
+    in property <string> problem-text;      // why it does not work (shown in place of the traffic)
     in property <string> down-speed;
     in property <string> up-speed;
     in property <string> down-total;
@@ -369,6 +497,7 @@ export component AppWindow inherits Window {
     in property <string> server-info;
     in property <bool> ru-direct;
     in property <bool> auto-update;
+    in property <bool> autostart;
     in property <int> mode;                 // 0 system proxy, 1 tun
     in property <string> dns-label;
     in property <string> port-text;
@@ -378,15 +507,18 @@ export component AppWindow inherits Window {
     in property <string> claim-error;
     in property <string> log-text;
     in property <string> version;
+    in property <string> update;            // a newer version on the site, or empty
     in property <string> edit-error;
     in property <bool> edit-busy;
     in property <PlanInfo> edit-plan;
     in property <[DnsItem]> dns-items;
     in property <bool> dns-custom-used;
-    in property <bool> dns-bad;
+    in property <bool> dns-custom-good;
     in property <int> theme;                // 0 kelp, 1 rust
+    in property <[ThemeItem]> themes;
     in property <[color]> accents;
     in property <int> accent-selected;
+    in property <bool> copied;
     in-out property <string> dns-custom;
     in-out property <int> tab;              // 0 home, 1 profiles, 2 settings
     in-out property <int> page;             // 0 none, 1 edit profile, 2 log, 3 dns
@@ -401,17 +533,21 @@ export component AppWindow inherits Window {
     callback edit-profile(string);
     callback save-profile(string, string, string);
     callback delete-profile(string);
+    callback paste-source();
     callback set-ru-direct(bool);
     callback set-auto-update(bool);
+    callback set-autostart(bool);
     callback set-mode(int);
     callback open-dns();
     callback pick-dns(string);
+    callback dns-typed(string);
     callback use-custom-dns(string);
     callback copy-log();
     callback open-log();
     callback refresh-servers();
     callback claim-free();
     callback open-buy(string);
+    callback open-site();
     callback set-theme(int);
     callback set-accent(int);
 
@@ -422,168 +558,133 @@ export component AppWindow inherits Window {
         triggered => { root.delete-armed = false; }
     }
 
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape && root.page != 0) { root.page = 0; return accept; }
+            return reject;
+        }
+    }
+
     VerticalLayout {
         Rectangle {
             vertical-stretch: 1;
 
             // ---------------- Home ----------------
             if root.page == 0 && root.tab == 0 : VerticalLayout {
-                padding: 24px; padding-bottom: 16px; spacing: 10px;
-                Rectangle {
+                padding-left: Pal.side; padding-right: Pal.side; padding-bottom: 16px;
+                // placed by hand: the dial takes what the window leaves, the text under it never moves
+                area := Rectangle {
                     vertical-stretch: 1;
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 0px;
-                        HorizontalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 218px; height: 218px;
-                                if root.vpn-state == 1 : Ring { width: 218px; height: 218px; }
-                                Connect { target: root.fill; clicked => { root.connect-clicked(); } }
-                            }
-                        }
-                        Rectangle { height: 20px; }
-                        Text { text: root.status-title; color: Pal.text; font-size: 20px; font-weight: 600; horizontal-alignment: center; }
-                        Rectangle { height: 4px; }
-                        Text { text: root.status-sub; color: Pal.muted; font-size: 13px; horizontal-alignment: center; }
-                        Rectangle { height: 18px; }
-                        // Keeps its height (room for three lines of error), so the button never moves.
-                        Rectangle {
-                            height: 54px;
-                            if root.vpn-state == 2 : HorizontalLayout {
-                                Flow { down: true; speed: root.down-speed; total: root.down-total; horizontal-stretch: 1; }
-                                VerticalLayout { alignment: center; Rectangle { width: 1px; height: 32px; background: Pal.line; } }
-                                Flow { down: false; speed: root.up-speed; total: root.up-total; horizontal-stretch: 1; }
-                            }
-                            if root.vpn-state != 2 && root.problem-text != "" : Text {
-                                width: parent.width; height: parent.height;
-                                text: root.problem-text; color: Pal.error; font-size: 13px;
-                                wrap: word-wrap; overflow: elide; horizontal-alignment: center; vertical-alignment: top;
-                            }
-                        }
+                    min-height: 290px;
+                    property <length> d: min(226px, max(130px, self.height - 170px));
+                    property <length> up: max(8px, (self.height - self.d - 148px) / 2);
+                    Dial {
+                        x: (parent.width - self.width) / 2; y: area.up;
+                        size: area.d;
+                        state: root.vpn-state; target: root.fill;
+                        label: root.vpn-state == 1 || root.vpn-state == 2 ? @tr("Disconnect") : @tr("Connect");
+                        clicked => { root.connect-clicked(); }
+                    }
+                    Text { y: area.up + area.d + 22px; width: parent.width; height: 28px; text: root.status-title; color: Pal.text; font-size: 22px; font-weight: 600; letter-spacing: -0.2px; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                    Small { y: area.up + area.d + 53px; width: parent.width; height: 18px; text: root.status-sub; horizontal-alignment: center; vertical-alignment: center; }
+                    if root.vpn-state == 2 : HorizontalLayout {
+                        y: area.up + area.d + 86px; width: parent.width; height: 44px;
+                        Flow { down: true; speed: root.down-speed; total: root.down-total; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 34px; background: Pal.line; } }
+                        Flow { down: false; speed: root.up-speed; total: root.up-total; horizontal-stretch: 1; }
+                    }
+                    if root.vpn-state != 2 && root.problem-text != "" : Text {
+                        x: 10px; y: area.up + area.d + 82px; width: parent.width - 20px; height: 56px;
+                        text: root.problem-text; color: Pal.error; font-size: 13px;
+                        wrap: word-wrap; overflow: elide; horizontal-alignment: center; vertical-alignment: top;
                     }
                 }
-                NavRow {
-                    title: root.server-name != "" ? root.server-name : root.claiming ? @tr("Getting your free 10 GB…") : @tr("Add a server");
-                    value: root.server-name != "" ? root.server-info : root.claiming ? @tr("BOURBON VPN, no sign-up") : @tr("Paste a subscription link");
-                    clicked => { root.tab = 1; }
-                }
-                ToggleRow {
-                    title: @tr("Russian sites direct");
-                    hint: @tr("Russian sites open without the VPN");
-                    on: root.ru-direct;
-                    toggled(v) => { root.set-ru-direct(v); }
+                Group {
+                    LinkRow {
+                        title: root.server-name != "" ? root.server-name : root.claiming ? @tr("Getting your free 10 GB…") : @tr("Add a server");
+                        hint: root.server-name != "" ? root.server-info : root.claiming ? @tr("BOURBON VPN, no sign-up") : @tr("Paste a subscription link");
+                        clicked => { root.tab = 1; }
+                    }
+                    Divider { }
+                    SwitchRow { title: @tr("Russian sites direct"); hint: @tr("Open without the VPN"); on: root.ru-direct; toggled(v) => { root.set-ru-direct(v); } }
                 }
             }
 
             // ---------------- Profiles ----------------
             if root.page == 0 && root.tab == 1 : VerticalLayout {
-                padding: 24px; padding-top: 8px; padding-bottom: 0px; spacing: 8px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Header { title: @tr("Profiles"); }
+                Header {
+                    title: @tr("Profiles");
                     if root.profiles.length > 0 : VerticalLayout {
                         alignment: center;
-                        RoundButton { clicked => { if (!root.testing) { root.refresh-servers(); } } RefreshIcon { spinning: root.testing; } }
+                        IconButton { fill: Pal.surface; label: @tr("Update and test"); clicked => { if (!root.testing) { root.refresh-servers(); } } RefreshIcon { busy: root.testing; } }
                     }
-                    // the empty screen has its own big add button
                     if root.profiles.length > 0 : VerticalLayout {
                         alignment: center;
-                        Rectangle {
-                            height: 40px;
-                            border-radius: 20px;
-                            background: at.has-hover ? Pal.line : Pal.surface;
-                            at := TouchArea { mouse-cursor: pointer; clicked => { root.edit-profile(""); } }
-                            HorizontalLayout {
-                                padding-left: 12px; padding-right: 16px; spacing: 6px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Path { width: 14px; height: 14px; viewbox-width: 14; viewbox-height: 14; stroke: Pal.kelp; stroke-width: 2px; commands: "M 7 1.5 L 7 12.5 M 1.5 7 L 12.5 7"; }
-                                }
-                                Text { text: @tr("Add"); color: Pal.kelp; font-size: 14px; font-weight: 500; vertical-alignment: center; }
-                            }
-                        }
+                        IconButton { fill: Pal.kelp; label: @tr("Add profile"); clicked => { root.edit-profile(""); } PlusIcon { stroke: Pal.deep; } }
                     }
                 }
                 if root.profiles.length == 0 : VerticalLayout {
-                    spacing: 8px;
-                    Rectangle { height: 8px; }
-                    Label { text: @tr("No profiles yet"); }
-                    Muted { text: @tr("Take the free plan, or add a subscription from any provider."); }
-                    Rectangle { height: 8px; }
-                    Primary { text: root.claiming ? @tr("Loading…") : @tr("Get 10 GB a month for free"); clicked => { if (!root.claiming) { root.claim-free(); } } }
-                    if root.claim-error != "" : Text { text: root.claim-error; color: Pal.error; font-size: 13px; wrap: word-wrap; }
-                    Secondary { text: @tr("Add profile"); clicked => { root.edit-profile(""); } }
-                    Rectangle { vertical-stretch: 1; }
-                }
-                if root.profiles.length > 0 : ScrollView {
                     vertical-stretch: 1;
+                    alignment: center;
+                    padding-left: Pal.side; padding-right: Pal.side; padding-bottom: 40px;
+                    Text { text: @tr("No profiles yet"); color: Pal.text; font-size: 22px; font-weight: 600; }
+                    Rectangle { height: 8px; }
+                    Text { text: @tr("Take the free plan, or add a subscription from any provider."); color: Pal.muted; font-size: 13px; wrap: word-wrap; }
+                    Rectangle { height: 24px; }
+                    Primary { text: @tr("Get 10 GB a month for free"); busy: root.claiming; clicked => { root.claim-free(); } }
+                    Rectangle { height: 10px; }
+                    WideButton { text: @tr("Add profile"); clicked => { root.edit-profile(""); } }
+                    Rectangle {
+                        height: 56px;
+                        if root.claim-error != "" : Text { x: Pal.inset; y: 10px; width: parent.width - 2 * Pal.inset; text: root.claim-error; color: Pal.error; font-size: 13px; wrap: word-wrap; }
+                    }
+                }
+                if root.profiles.length > 0 : Scroll {
                     VerticalLayout {
-                        alignment: start;
-                        spacing: 10px;
-                        padding-bottom: 16px;
-                        for p in root.profiles : Card {
-                            VerticalLayout {
-                                Rectangle {
-                                    min-height: 64px;
-                                    TouchArea { mouse-cursor: pointer; clicked => { root.toggle-profile(p.id); } }
-                                    HorizontalLayout {
-                                        padding-left: 18px; padding-right: 8px; padding-top: 12px; padding-bottom: 12px; spacing: 8px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Label { text: p.name; }
-                                            Muted { text: p.info; wrap: no-wrap; }
-                                            if p.problem != "" : Text { text: p.problem; color: Pal.error; font-size: 13px; wrap: word-wrap; }
-                                        }
-                                        VerticalLayout {
-                                            alignment: center;
-                                            RoundButton { size: 36px; fill: Pal.line.with-alpha(0.55); hover-fill: Pal.line.with-alpha(0.55); enabled: false; Fold { open: p.expanded; } }
-                                        }
-                                        VerticalLayout {
-                                            alignment: center;
-                                            RoundButton { size: 36px; fill: Pal.line.with-alpha(0.55); hover-fill: Pal.line; clicked => { root.edit-profile(p.id); } Pencil { stroke: Pal.text; } }
-                                        }
+                        spacing: 12px;
+                        for p in root.profiles : Group {
+                            Rectangle {
+                                background: pt.has-hover ? Pal.hover : transparent;
+                                pt := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-profile(p.id); } }
+                                HorizontalLayout {
+                                    padding-left: Pal.inset; padding-right: 14px; padding-top: 12px; padding-bottom: 12px; spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+                                        Body { text: p.name; font-weight: 600; }
+                                        Small { text: p.info; }
+                                        if p.problem != "" : Text { text: p.problem; color: Pal.error; font-size: 13px; wrap: word-wrap; }
+                                    }
+                                    VerticalLayout { alignment: center; IconButton { size: 40px; fill: Pal.line.with-alpha(0.6); label: @tr("Edit profile"); clicked => { root.edit-profile(p.id); } PencilIcon { } } }
+                                    VerticalLayout { alignment: center; DownIcon { open: p.expanded; } }
+                                }
+                            }
+                            if p.expanded : Divider { }
+                            if p.expanded : VerticalLayout {
+                                for s in p.servers : ChoiceRow {
+                                    title: s.name; hint: s.protocol; picked: s.selected;
+                                    clicked => { root.select-server(p.id, s.index); }
+                                    if s.ping == "…" : VerticalLayout { alignment: center; Spinner { width: 16px; height: 16px; stroke: Pal.muted; } }
+                                    if s.ping != "" && s.ping != "…" : Text {
+                                        text: s.ping; font-size: 13px; vertical-alignment: center;
+                                        color: s.ping-tone == 1 ? Pal.good : s.ping-tone == 2 ? Pal.amber : s.ping-tone == 3 ? Pal.error : Pal.muted;
                                     }
                                 }
-                                if p.expanded : Rectangle { height: 1px; background: Pal.line; }
-                                if p.expanded : VerticalLayout {
-                                    for s in p.servers : Rectangle {
-                                        height: 56px;
-                                        background: st.has-hover ? Pal.line.with-alpha(0.35) : transparent;
-                                        st := TouchArea { mouse-cursor: pointer; clicked => { root.select-server(p.id, s.index); } }
-                                        HorizontalLayout {
-                                            padding-left: 18px; padding-right: 18px; spacing: 12px;
-                                            VerticalLayout {
-                                                alignment: center;
-                                                Label { text: s.name; color: s.selected ? Pal.kelp : Pal.text; }
-                                                Muted { text: s.protocol; wrap: no-wrap; }
-                                            }
-                                            if s.ping != "" : Text {
-                                                text: s.ping; font-size: 13px; vertical-alignment: center;
-                                                color: s.ping-tone == 1 ? Pal.good : s.ping-tone == 2 ? Pal.amber : s.ping-tone == 3 ? Pal.error : Pal.muted;
-                                            }
-                                            VerticalLayout { alignment: center; RadioDot { on: s.selected; } }
-                                        }
+                                for l in p.locked : Row {
+                                    label: l.name;
+                                    min-height: 60px;
+                                    clicked => { root.open-buy(p.buy); }
+                                    HorizontalLayout {
+                                        padding-left: Pal.inset; padding-right: Pal.inset + 1px; spacing: 12px;
+                                        Texts { title: l.name; hint: @tr("On the paid plan"); ink: Pal.muted; }
+                                        VerticalLayout { alignment: center; LockIcon { } }
                                     }
-                                    for l in p.locked : Rectangle {
-                                        height: 56px;
-                                        background: lt.has-hover ? Pal.line.with-alpha(0.35) : transparent;
-                                        lt := TouchArea { mouse-cursor: pointer; clicked => { root.open-buy(p.buy); } }
-                                        HorizontalLayout {
-                                            padding-left: 18px; padding-right: 16px; spacing: 12px;
-                                            VerticalLayout {
-                                                alignment: center;
-                                                Label { text: l.name; color: Pal.muted; }
-                                                Muted { text: @tr("On the paid plan"); wrap: no-wrap; }
-                                            }
-                                            VerticalLayout { alignment: center; LockIcon { } }
-                                        }
-                                    }
-                                    if p.buy != "" : HorizontalLayout {
-                                        padding-left: 18px; padding-right: 18px; padding-top: 4px; padding-bottom: 16px;
-                                        Primary { text: @tr("Remove the limit"); clicked => { root.open-buy(p.buy); } }
-                                    }
-                                    if p.servers.length == 0 : HorizontalLayout { padding-left: 18px; height: 48px; Muted { text: @tr("This profile has no servers Kelp can open."); vertical-alignment: center; } }
+                                }
+                                if p.servers.length == 0 : VerticalLayout { padding: Pal.inset; Text { text: @tr("This profile has no servers Kelp can open."); color: Pal.muted; font-size: 13px; wrap: word-wrap; } }
+                                if p.buy != "" : VerticalLayout {
+                                    padding-left: Pal.inset; padding-right: Pal.inset; padding-top: 6px; padding-bottom: Pal.inset;
+                                    Primary { text: @tr("Remove the limit"); clicked => { root.open-buy(p.buy); } }
                                 }
                             }
                         }
@@ -592,175 +693,208 @@ export component AppWindow inherits Window {
             }
 
             // ---------------- Settings ----------------
-            if root.page == 0 && root.tab == 2 : ScrollView {
-                VerticalLayout {
-                    alignment: start;
-                    padding: 24px; padding-top: 8px; spacing: 8px;
-                    Header { title: @tr("Settings"); }
-                    Section { text: @tr("Routing"); }
-                    ToggleRow { title: @tr("Russian sites direct"); hint: @tr("Russian sites and IPs without the VPN"); on: root.ru-direct; toggled(v) => { root.set-ru-direct(v); } }
-                    NavRow {
-                        title: root.mode == 0 ? @tr("System proxy") : @tr("Whole computer (TUN)");
-                        value: root.mode == 0 ? @tr("Browsers and most apps") : @tr("All traffic; needs administrator rights");
-                        clicked => { root.set-mode(root.mode == 0 ? 1 : 0); }
+            if root.page == 0 && root.tab == 2 : VerticalLayout {
+                Header { title: @tr("Settings"); }
+                Scroll {
+                    if root.update != "" : Group {
+                        LinkRow { title: @tr("Kelp {} is out", root.update); hint: @tr("Download it from the site"); ink: Pal.kelp; clicked => { root.open-site(); } }
+                    }
+                    Section { first: root.update == ""; text: @tr("Routing"); }
+                    Rectangle { height: 8px; }
+                    Group {
+                        ChoiceRow { title: @tr("Browsers and most apps"); hint: @tr("Through the system proxy"); picked: root.mode == 0; clicked => { if (root.mode != 0) { root.set-mode(0); } } }
+                        ChoiceRow { title: @tr("The whole computer"); hint: @tr("TUN, needs administrator rights"); picked: root.mode == 1; clicked => { if (root.mode != 1) { root.set-mode(1); } } }
+                        Divider { }
+                        SwitchRow { title: @tr("Russian sites direct"); hint: @tr("Open without the VPN"); on: root.ru-direct; toggled(v) => { root.set-ru-direct(v); } }
                     }
                     Section { text: @tr("Network"); }
-                    NavRow { title: "DNS"; value: root.dns-label; clicked => { root.open-dns(); } }
-                    Section { text: @tr("Subscriptions"); }
-                    ToggleRow { title: @tr("Auto-update"); hint: @tr("Subscriptions refresh every 10 minutes"); on: root.auto-update; toggled(v) => { root.set-auto-update(v); } }
-                    Section { text: @tr("Our VPN"); }
-                    NavRow { title: "BOURBON VPN"; value: @tr("Buy or renew a subscription"); clicked => { Platform.open-url("https://t.me/bourbonvpnbot"); } }
-                    NavRow { title: @tr("Telegram channel"); value: "@bourbonvpn"; clicked => { Platform.open-url("https://t.me/bourbonvpn"); } }
-                    Section { text: @tr("Appearance"); }
-                    NavRow {
-                        title: @tr("Theme");
-                        value: root.theme == 1 ? @tr("Rust, orange") : @tr("Kelp, green");
-                        clicked => { root.set-theme(root.theme == 1 ? 0 : 1); }
+                    Rectangle { height: 8px; }
+                    Group {
+                        LinkRow { title: "DNS"; value: root.dns-label; clicked => { root.open-dns(); } }
+                        Divider { }
+                        SwitchRow { title: @tr("Update subscriptions"); hint: @tr("Every 10 minutes"); on: root.auto-update; toggled(v) => { root.set-auto-update(v); } }
                     }
-                    Card {
-                        height: 92px;
+                    Section { text: "BOURBON VPN"; }
+                    Rectangle { height: 8px; }
+                    Group {
+                        LinkRow { title: @tr("Buy or renew a subscription"); clicked => { root.open-buy("https://t.me/bourbonvpnbot"); } }
+                        Divider { }
+                        LinkRow { title: @tr("Telegram channel"); clicked => { root.open-buy("https://t.me/bourbonvpn"); } }
+                    }
+                    Section { text: @tr("Appearance"); }
+                    Rectangle { height: 8px; }
+                    Group {
                         VerticalLayout {
-                            padding-left: 18px; padding-right: 18px; padding-top: 14px; padding-bottom: 14px; spacing: 12px;
-                            Label { text: @tr("Accent color"); }
+                            padding: Pal.inset; spacing: 18px;
                             HorizontalLayout {
-                                alignment: start;
                                 spacing: 12px;
+                                for t[i] in root.themes : Rectangle {
+                                    horizontal-stretch: 1;
+                                    height: 78px;
+                                    border-radius: 16px;
+                                    background: t.deep;
+                                    border-width: 2px;
+                                    border-color: i == root.theme ? Pal.kelp : Pal.line;
+                                    TouchArea { mouse-cursor: pointer; clicked => { if (i != root.theme) { root.set-theme(i); } } }
+                                    Rectangle { x: 14px; y: 14px; width: 22px; height: 22px; border-radius: 11px; background: t.accent; }
+                                    Rectangle { x: 46px; y: 17px; width: 44px; height: 5px; border-radius: 2.5px; background: t.text; }
+                                    Rectangle { x: 46px; y: 27px; width: 28px; height: 5px; border-radius: 2.5px; background: t.muted; }
+                                    Text { x: 14px; y: 47px; text: t.name; color: t.text; font-size: 13px; font-weight: 500; }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: space-between;
                                 for c[i] in root.accents : Rectangle {
-                                    width: 30px; height: 30px;
-                                    border-radius: 15px;
-                                    background: i == root.accent-selected ? Pal.text : Pal.surface;
+                                    width: 34px; height: 34px;
+                                    border-radius: 17px;
+                                    border-width: i == root.accent-selected ? 2px : 0px;
+                                    border-color: Pal.text;
                                     TouchArea { mouse-cursor: pointer; clicked => { root.set-accent(i); } }
-                                    Rectangle {
-                                        width: 24px; height: 24px; border-radius: 12px;
-                                        background: Pal.surface;
-                                        Rectangle { width: 20px; height: 20px; border-radius: 10px; background: c; }
-                                    }
+                                    Rectangle { width: 24px; height: 24px; border-radius: 12px; background: c; }
                                 }
                             }
                         }
                     }
-                    Section { text: @tr("Help"); }
-                    NavRow { title: @tr("Log"); value: @tr("What happens with the connection"); clicked => { root.open-log(); } }
-                    Muted { text: "Kelp " + root.version + "   " + root.port-text; wrap: no-wrap; height: 36px; vertical-alignment: center; }
+                    Section { text: @tr("More"); }
+                    Rectangle { height: 8px; }
+                    Group {
+                        SwitchRow { title: @tr("Start with the computer"); hint: @tr("Opens in the tray"); on: root.autostart; toggled(v) => { root.set-autostart(v); } }
+                        Divider { }
+                        LinkRow { title: @tr("Log"); hint: @tr("For when something does not work"); clicked => { root.open-log(); } }
+                    }
+                    Rectangle { height: 10px; }
+                    Note { text: "Kelp " + root.version + (root.port-text != "" ? "\n" + root.port-text : ""); }
                 }
             }
 
             // ---------------- Edit profile ----------------
-            if root.page == 1 : ScrollView {
-                VerticalLayout {
-                    alignment: start;
-                    padding: 24px; padding-top: 8px; spacing: 8px;
-                    Header { title: root.edit-id == "" ? @tr("New profile") : @tr("Profile"); can-back: true; back => { root.page = 0; } }
-                    if root.edit-plan.show : Section { text: @tr("Plan"); }
-                    if root.edit-plan.show : Card {
+            if root.page == 1 : VerticalLayout {
+                Header { title: root.edit-id == "" ? @tr("New profile") : @tr("Profile"); can-back: true; back => { root.page = 0; } }
+                Scroll {
+                    if root.edit-plan.show : Group {
                         VerticalLayout {
-                            padding-left: 18px; padding-right: 18px; padding-top: 14px; padding-bottom: 14px; spacing: 10px;
+                            padding: Pal.inset; spacing: 12px;
                             if root.edit-plan.has-traffic : HorizontalLayout {
-                                Muted { text: @tr("Left"); wrap: no-wrap; vertical-alignment: center; }
-                                Label { text: root.edit-plan.left-text; color: root.edit-plan.traffic-alert ? Pal.error : Pal.text; horizontal-alignment: right; }
+                                Small { text: @tr("Left"); vertical-alignment: center; }
+                                Body { text: root.edit-plan.left-text; color: root.edit-plan.traffic-alert ? Pal.error : Pal.text; horizontal-alignment: right; }
                             }
                             if root.edit-plan.has-traffic : Rectangle {
-                                height: 4px; border-radius: 2px; background: Pal.line;
-                                Rectangle { x: 0; width: parent.width * root.edit-plan.fraction; height: 4px; border-radius: 2px; background: Pal.kelp; }
+                                height: 6px; border-radius: 3px; background: Pal.line;
+                                Rectangle { x: 0; width: parent.width * root.edit-plan.fraction; height: 6px; border-radius: 3px; background: Pal.kelp; }
                             }
                             if root.edit-plan.has-date : HorizontalLayout {
-                                Muted { text: root.edit-plan.date-title; wrap: no-wrap; vertical-alignment: center; }
-                                Label { text: root.edit-plan.date; color: root.edit-plan.date-alert ? Pal.error : Pal.text; horizontal-alignment: right; }
+                                Small { text: root.edit-plan.date-title; vertical-alignment: center; }
+                                Body { text: root.edit-plan.date; color: root.edit-plan.date-alert ? Pal.error : Pal.text; horizontal-alignment: right; }
                             }
                         }
                     }
+                    Section { first: !root.edit-plan.show; text: @tr("Link"); }
+                    Rectangle { height: 8px; }
+                    Field {
+                        text <=> root.edit-source; multi: true; placeholder: @tr("https://… or vless://…");
+                        action: root.edit-source == "" ? @tr("Paste") : "";
+                        acted => { root.paste-source(); }
+                    }
+                    Rectangle { height: 8px; }
+                    Note {
+                        text: root.edit-error != "" ? root.edit-error : @tr("A subscription is kept up to date by itself. Several configs go one per line.");
+                        ink: root.edit-error != "" ? Pal.error : Pal.muted;
+                    }
                     Section { text: @tr("Name"); }
-                    Field { text <=> root.edit-name; placeholder: @tr("For example, Home or Work"); }
-                    Section { text: @tr("Subscription link or configs"); }
-                    Field { text <=> root.edit-source; multi: true; }
-                    Muted { text: @tr("Kelp updates subscription links on its own. Configs can be pasted as a list, one per line."); }
-                    if root.edit-error != "" : Text { text: root.edit-error; color: Pal.error; font-size: 13px; wrap: word-wrap; }
-                    Rectangle { height: 6px; }
-                    Primary { text: root.edit-busy ? @tr("Loading…") : @tr("Save"); clicked => { if (!root.edit-busy) { root.save-profile(root.edit-id, root.edit-name, root.edit-source); } } }
-                    if root.edit-id != "" : Rectangle { height: 14px; }
-                    if root.edit-id != "" : Danger {
+                    Rectangle { height: 8px; }
+                    Field { text <=> root.edit-name; placeholder: @tr("Optional"); accepted => { root.save-profile(root.edit-id, root.edit-name, root.edit-source); } }
+                    if root.edit-id != "" : Rectangle { height: 32px; }
+                    if root.edit-id != "" : WideButton {
                         text: root.delete-armed ? @tr("Click again to delete") : @tr("Delete profile");
+                        ink: Pal.error;
                         clicked => { if (root.delete-armed) { root.delete-profile(root.edit-id); } else { root.delete-armed = true; } }
                     }
+                }
+                VerticalLayout {
+                    padding-left: Pal.side; padding-right: Pal.side; padding-top: 8px; padding-bottom: 16px;
+                    Primary { text: @tr("Save"); busy: root.edit-busy; enabled: root.edit-source != ""; clicked => { root.save-profile(root.edit-id, root.edit-name, root.edit-source); } }
                 }
             }
 
             // ---------------- Log ----------------
             if root.page == 2 : VerticalLayout {
-                padding: 24px; padding-top: 8px; spacing: 10px;
                 Header { title: @tr("Log"); can-back: true; back => { root.page = 0; } }
-                Card {
+                VerticalLayout {
                     vertical-stretch: 1;
-                    log-scroll := ScrollView {
-                        x: 12px; y: 12px; width: parent.width - 24px; height: parent.height - 24px;
-                        content-width: self.visible-width;
-                        content-height: max(self.visible-height, log-body.preferred-height);
-                        log-body := Text {
-                            x: 0; y: 0;
-                            width: log-scroll.visible-width;
-                            text: root.log-text == "" ? @tr("Nothing yet. Entries appear after you connect.") : root.log-text;
-                            color: Pal.muted; font-size: 12px; font-family: "Consolas";
-                            wrap: word-wrap; horizontal-alignment: left; vertical-alignment: top;
+                    padding-left: Pal.side; padding-right: Pal.side; padding-top: 4px; padding-bottom: 16px; spacing: 12px;
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Pal.surface;
+                        border-radius: 20px;
+                        log-scroll := ScrollView {
+                            x: 14px; y: 14px; width: parent.width - 22px; height: parent.height - 28px;
+                            content-width: self.visible-width;
+                            content-height: max(self.visible-height, log-body.preferred-height);
+                            log-body := Text {
+                                x: 0; y: 0;
+                                width: log-scroll.visible-width - 8px;
+                                text: root.log-text == "" ? @tr("Nothing yet. Entries appear after you connect.") : root.log-text;
+                                color: Pal.muted; font-size: 12px; font-family: "Consolas";
+                                wrap: word-wrap; horizontal-alignment: left; vertical-alignment: top;
+                            }
                         }
                     }
+                    Primary { text: root.copied ? @tr("Copied") : @tr("Copy log"); enabled: root.log-text != ""; clicked => { root.copy-log(); } }
                 }
-                Secondary { text: @tr("Copy log"); clicked => { root.copy-log(); } }
             }
 
             // ---------------- DNS ----------------
-            if root.page == 3 : ScrollView {
-                VerticalLayout {
-                    alignment: start;
-                    padding: 24px; padding-top: 8px; spacing: 8px;
-                    Header { title: "DNS"; can-back: true; back => { root.page = 0; } }
-                    Muted { text: @tr("Which DNS resolves sites that go through the VPN."); }
-                    Rectangle { height: 4px; }
-                    for d in root.dns-items : Card {
-                        height: 64px;
-                        TouchArea { mouse-cursor: pointer; clicked => { root.pick-dns(d.ip); } }
-                        HorizontalLayout {
-                            padding-left: 18px; padding-right: 18px; spacing: 12px;
-                            VerticalLayout {
-                                alignment: center;
-                                Label { text: d.name; color: d.selected ? Pal.kelp : Pal.text; }
-                                Muted { text: d.ip; wrap: no-wrap; }
-                            }
-                            VerticalLayout { alignment: center; RadioDot { on: d.selected; } }
+            if root.page == 3 : VerticalLayout {
+                Header { title: "DNS"; can-back: true; back => { root.page = 0; } }
+                Scroll {
+                    Note { text: @tr("For sites that go through the VPN."); }
+                    Rectangle { height: 14px; }
+                    Group {
+                        for d[i] in root.dns-items : VerticalLayout {
+                            if i > 0 : Divider { }
+                            ChoiceRow { title: d.name; hint: d.ip; picked: d.selected; clicked => { root.pick-dns(d.ip); } }
                         }
                     }
-                    Section { text: @tr("Custom DNS server"); }
-                    Field { text <=> root.dns-custom; placeholder: @tr("For example, 76.76.2.0"); }
-                    if root.dns-custom-used : Text { text: @tr("In use"); color: Pal.kelp; font-size: 13px; }
-                    if root.dns-bad : Text { text: @tr("Enter an IP address, for example 76.76.2.0"); color: Pal.error; font-size: 13px; }
-                    Rectangle { height: 4px; }
-                    Primary { text: @tr("Use custom"); clicked => { root.use-custom-dns(root.dns-custom); } }
+                    Section { text: @tr("Your own"); }
+                    Rectangle { height: 8px; }
+                    Field {
+                        text <=> root.dns-custom; placeholder: @tr("For example, 76.76.2.0");
+                        checked: root.dns-custom-used && root.dns-custom != "";
+                        action: root.dns-custom-good && !root.dns-custom-used ? @tr("Use") : "";
+                        acted => { root.use-custom-dns(root.dns-custom); }
+                        accepted => { root.use-custom-dns(root.dns-custom); }
+                        changed text => { root.dns-typed(self.text); }
+                    }
                 }
             }
         }
 
         // ---------------- Tabs ----------------
         if root.page == 0 : VerticalLayout {
-            Rectangle { height: 1px; background: Pal.line; }
+            Rectangle { height: 1px; background: Pal.line.with-alpha(0.6); }
             HorizontalLayout {
-                height: 62px;
-                padding-left: 12px; padding-right: 12px;
-                padding-top: 6px; padding-bottom: 6px; spacing: 8px;
+                height: 64px;
+                padding-left: 12px; padding-right: 12px; padding-top: 5px; padding-bottom: 5px; spacing: 6px;
                 for t[i] in [@tr("Home"), @tr("Profiles"), @tr("Settings")] : Rectangle {
-                    border-radius: 12px;
-                    background: tt.has-hover ? Pal.surface.with-alpha(0.6) : transparent;
-                    animate background { duration: 150ms; }
+                    horizontal-stretch: 1;
+                    border-radius: 16px;
+                    background: tt.has-hover ? Pal.hover : transparent;
+                    animate background { duration: 120ms; }
+                    accessible-role: AccessibleRole.tab;
+                    accessible-label: t;
                     tt := TouchArea { mouse-cursor: pointer; clicked => { root.tab = i; } }
                     VerticalLayout {
                         alignment: center;
                         spacing: 3px;
-                        HorizontalLayout { alignment: center; TabIcon { kind: i; tint: root.tab == i ? Pal.kelp : Pal.muted; } }
-                        Text {
-                            text: t;
-                            color: root.tab == i ? Pal.text : Pal.muted;
-                            font-size: 12px;
-                            font-weight: root.tab == i ? 600 : 400;
-                            horizontal-alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 23px; height: 23px;
+                                TabIcon { kind: i; stroke: root.tab == i ? Pal.kelp : Pal.muted; }
+                                if i == 2 && root.update != "" : Rectangle { x: parent.width - 4px; y: -1px; width: 8px; height: 8px; border-radius: 4px; background: Pal.kelp; }
+                            }
                         }
+                        Text { text: t; color: root.tab == i ? Pal.text : Pal.muted; font-size: 12px; font-weight: 500; horizontal-alignment: center; }
                     }
                 }
             }

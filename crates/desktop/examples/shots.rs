@@ -59,15 +59,20 @@ fn main() {
     let ru = lang == "ru";
     let t = |en: &str, r: &str| -> slint::SharedString { if ru { r.into() } else { en.into() } };
 
-    ui.set_version("0.1.0".into());
+    ui.set_version("0.3.0".into());
+    let rgb = |c: u32| slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    ui.set_themes(model(vec![
+        ThemeItem { name: "Kelp".into(), deep: rgb(0x0D1F1B), text: rgb(0xE4EEE8), muted: rgb(0x8FAA9F), accent: rgb(0xA3C46C) },
+        ThemeItem { name: "Rust".into(), deep: rgb(0x16110E), text: rgb(0xF3ECE7), muted: rgb(0xAC9D93), accent: rgb(0xF74C00) },
+    ]));
     ui.set_ru_direct(true);
     ui.set_auto_update(true);
-    ui.set_dns_label("Cloudflare (1.1.1.1)".into());
+    ui.set_dns_label("Cloudflare".into());
     ui.set_port_text("SOCKS5/HTTP 127.0.0.1:2080".into());
     ui.set_accents(model([0xA3C46Cu32, 0xF74C00, 0x5AA9E6, 0xA78BFA, 0xF472B6, 0xF5B83D].iter().map(|c| slint::Color::from_rgb_u8((c >> 16) as u8, (c >> 8) as u8, *c as u8)).collect()));
     ui.set_accent_selected(0);
     ui.set_server_name("BOURBON-GRPC".into());
-    ui.set_server_info("VLESS gRPC Reality, BOURBON VPN FREE".into());
+    ui.set_server_info("BOURBON VPN FREE".into());
 
     // Home
     ui.set_status_title(t("Not connected", "Не подключено"));
@@ -77,24 +82,30 @@ fn main() {
     ui.set_vpn_state(1);
     ui.set_fill(0.6);
     ui.set_status_title(t("Setting up encryption", "Устанавливаю шифрование"));
-    ui.set_status_sub("".into());
+    ui.set_status_sub(t("Click to cancel", "Нажмите, чтобы отменить"));
     save(&window, &dir, &format!("{lang}_home_connecting"));
 
     ui.set_vpn_state(2);
     ui.set_fill(1.0);
     ui.set_status_title(t("Connected", "Подключено"));
-    ui.set_status_sub(t("1:02:03  •  48 ms", "1:02:03  •  48 мс"));
+    ui.set_status_sub(t("1:02:03  ·  48 ms", "1:02:03  ·  48 мс"));
     ui.set_down_speed(t("24.6 Mbit/s", "24.6 Мбит/с"));
     ui.set_up_speed(t("1.2 Mbit/s", "1.2 Мбит/с"));
     ui.set_down_total(t("received 1.71 GB", "скачано 1.71 ГБ"));
     ui.set_up_total(t("sent 52.1 MB", "отдано 52.1 МБ"));
     save(&window, &dir, &format!("{lang}_home_on"));
+    // a 15-inch laptop at 150 %
+    ui.set_win_height(slint::LogicalSize::new(0.0, 628.0).height);
+    window.set_size(slint::PhysicalSize::new(840, 1256));
+    save(&window, &dir, &format!("{lang}_home_low"));
+    ui.set_win_height(760.0);
+    window.set_size(slint::PhysicalSize::new(840, 1520));
 
     ui.set_vpn_state(3);
     ui.set_fill(0.0);
     ui.set_status_title(t("Not connected", "Не подключено"));
     ui.set_status_sub(t("Click to connect", "Нажмите, чтобы подключиться"));
-    ui.set_problem_text(t("Lost the connection to the server, the VPN was turned off. Check your internet or pick another server.", "Связь с сервером пропала, VPN отключён. Проверьте интернет или выберите другой сервер, если это повторяется."));
+    ui.set_problem_text(t("The connection was cut. This network may block the protocol: try another server.", "Соединение оборвалось. Возможно, сеть блокирует этот протокол: попробуйте другой сервер."));
     save(&window, &dir, &format!("{lang}_home_failed"));
 
     ui.set_vpn_state(0);
@@ -109,7 +120,7 @@ fn main() {
     let free = ProfileItem {
         id: "p1".into(),
         name: "BOURBON VPN FREE".into(),
-        info: t("Servers: 3, updated 14:52", "Серверов: 3, обновлено 14:52"),
+        info: t("3 servers, updated at 14:52", "3 сервера, обновлено в 14:52"),
         problem: "".into(),
         expanded: true,
         servers: model(vec![
@@ -123,8 +134,8 @@ fn main() {
     let own = ProfileItem {
         id: "p2".into(),
         name: t("Work", "Работа"),
-        info: t("Servers: 2, own links", "Серверов: 2, свои ссылки"),
-        problem: t("Could not update: request timed out", "Не удалось обновить: request timed out"),
+        info: t("2 servers, own links", "2 сервера, свои ссылки"),
+        problem: t("Could not update: the site does not answer", "Не удалось обновить: сайт не отвечает"),
         expanded: false,
         servers: model(vec![]),
         locked: model(vec![]),
@@ -167,7 +178,7 @@ fn main() {
     });
     save(&window, &dir, &format!("{lang}_edit"));
     ui.set_delete_armed(true);
-    ui.set_edit_error(t("Could not load: HTTP 404", "Не удалось загрузить: HTTP 404"));
+    ui.set_edit_error(t("Could not load: the site answered with error 404", "Не удалось загрузить: сайт ответил ошибкой 404"));
     save(&window, &dir, &format!("{lang}_edit_armed"));
 
     // DNS
@@ -180,17 +191,25 @@ fn main() {
     ]));
     ui.set_dns_custom("76.76.2.0".into());
     ui.set_dns_custom_used(true);
+    ui.set_dns_custom_good(true);
     save(&window, &dir, &format!("{lang}_dns"));
 
     // Log
     ui.set_page(2);
-    ui.set_log_text("15:02:11 INFO engine started\n15:02:11 INFO server: proxy (vless 1.2.3.4:443 grpc reality)\n15:02:12 INFO routing: private-direct, ru-direct".into());
+    ui.set_log_text("15:02:11 server: proxy (vless 1.2.3.4:443 grpc reality)\n15:02:11 routing: private-direct, ru-direct\n15:02:11 server check ok\n15:02:11 mixed inbound on 127.0.0.1:2080".into());
     save(&window, &dir, &format!("{lang}_log"));
 
     // Settings, then the Rust theme
     ui.set_page(0);
     ui.set_tab(2);
+    ui.set_update("0.3.1".into());
     save(&window, &dir, &format!("{lang}_settings"));
+    // the whole page
+    ui.set_win_height(1180.0);
+    window.set_size(slint::PhysicalSize::new(840, 2360));
+    save(&window, &dir, &format!("{lang}_settings_whole"));
+    ui.set_win_height(760.0);
+    window.set_size(slint::PhysicalSize::new(840, 1520));
     let p = ui.global::<Pal>();
     p.set_deep(slint::Color::from_rgb_u8(0x16, 0x11, 0x0E));
     p.set_surface(slint::Color::from_rgb_u8(0x21, 0x1A, 0x16));

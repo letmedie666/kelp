@@ -121,6 +121,11 @@ pub struct Saved {
     pub free_taken: bool,
     /// Used for the free plan when Windows gives no machine id.
     pub install_id: String,
+    /// The VPN was on when Kelp was closed: started with the computer, it connects again.
+    pub wanted: bool,
+    /// The newest version on the site, and when it was looked up.
+    pub latest: String,
+    pub latest_checked: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -130,18 +135,56 @@ pub struct Server {
     pub protocol: String,
 }
 
+/// Whose settings these are. Under `sudo` (the whole-computer mode on macOS and Linux) they are still
+/// those of the person who typed it: (user id, group id, home).
+#[cfg(unix)]
+fn behind_sudo() -> Option<(u32, u32, PathBuf)> {
+    // SAFETY: no arguments, cannot fail.
+    if unsafe { libc::geteuid() } != 0 {
+        return None;
+    }
+    let uid: u32 = std::env::var("SUDO_UID").or_else(|_| std::env::var("PKEXEC_UID")).ok()?.parse().ok()?;
+    // SAFETY: a lookup by number; the result is copied before anything else can call it again.
+    unsafe {
+        let p = libc::getpwuid(uid);
+        if p.is_null() || (*p).pw_dir.is_null() {
+            return None;
+        }
+        let home = std::ffi::CStr::from_ptr((*p).pw_dir).to_string_lossy().into_owned();
+        Some((uid, (*p).pw_gid, home.into()))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn home() -> Option<PathBuf> {
+    behind_sudo().map(|u| u.2).or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+}
+
+/// A file made under `sudo` goes to the person it is for: later, without it, Kelp must be able to write there.
+pub fn give_back(path: &std::path::Path) {
+    #[cfg(unix)]
+    if let Some((uid, gid, _)) = behind_sudo() {
+        let _ = std::os::unix::fs::chown(path, Some(uid), Some(gid));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 /// Where Kelp keeps its files: %APPDATA%\\Kelp, ~/Library/Application Support/Kelp, ~/.config/kelp.
 pub fn dir() -> PathBuf {
-    let home = || std::env::var_os("HOME").map(PathBuf::from);
-    let (base, name) = if cfg!(windows) {
-        (std::env::var_os("APPDATA").map(PathBuf::from), "Kelp")
-    } else if cfg!(target_os = "macos") {
-        (home().map(|h| h.join("Library").join("Application Support")), "Kelp")
-    } else {
-        (std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home().map(|h| h.join(".config"))), "kelp")
+    #[cfg(windows)]
+    let d = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into()).join("Kelp");
+    #[cfg(target_os = "macos")]
+    let d = home().unwrap_or_else(|| ".".into()).join("Library/Application Support/Kelp");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let d = {
+        let own = std::env::var_os("XDG_CONFIG_HOME").filter(|_| behind_sudo().is_none()).map(PathBuf::from);
+        own.or_else(|| home().map(|h| h.join(".config"))).unwrap_or_else(|| ".".into()).join("kelp")
     };
-    let d = base.unwrap_or_else(|| PathBuf::from(".")).join(name);
-    let _ = std::fs::create_dir_all(&d);
+    if !d.exists() {
+        let _ = std::fs::create_dir_all(&d);
+        give_back(&d);
+    }
     d
 }
 
@@ -169,6 +212,7 @@ impl Saved {
                 f.sync_all()
             });
             if written.is_ok() {
+                give_back(&tmp);
                 let _ = std::fs::rename(&tmp, &p);
             }
         }
@@ -193,7 +237,7 @@ pub fn servers(p: &Profile) -> Vec<Server> {
         .iter()
         .filter_map(|l| {
             let o = kelp_core::link::parse(l).ok()?;
-            let name = if o.tag.is_empty() { format!("{} {}:{}", o.kind, o.server, o.port) } else { o.tag.clone() };
+            let name = if o.tag.trim().is_empty() { format!("{}:{}", o.server, o.port) } else { o.tag.clone() };
             Some(Server { link: l.clone(), name, protocol: protocol_of(&o) })
         })
         .collect()
@@ -251,18 +295,52 @@ pub struct Fetched {
 
 pub const USER_AGENT: &str = concat!("Kelp-Desktop/", env!("CARGO_PKG_VERSION"));
 
+/// A download error in the user's language.
+pub fn reason(e: &std::io::Error, ru: bool) -> String {
+    let (en, r) = match kelp_core::tools::cause(e) {
+        "offline" | "dns" | "refused" => ("no connection to the site", "нет связи с сайтом"),
+        "timeout" => ("the site does not answer", "сайт не отвечает"),
+        "certificate" | "tls" | "closed" => ("the site's secure connection failed", "не удалось установить защищённое соединение"),
+        _ => return e.to_string(),
+    };
+    if ru { r } else { en }.to_string()
+}
+
+fn status(code: u16, ru: bool) -> String {
+    format!("{} {code}", if ru { "сайт ответил ошибкой" } else { "the site answered with error" })
+}
+
 /// Downloads a subscription.
-pub async fn fetch(url: &str) -> Result<Fetched, String> {
-    let r = kelp_core::http::get(url, USER_AGENT).await.map_err(|e| e.to_string())?;
+pub async fn fetch(url: &str, ru: bool) -> Result<Fetched, String> {
+    let r = kelp_core::http::get(url, USER_AGENT).await.map_err(|e| reason(&e, ru))?;
     if !(200..300).contains(&r.status) {
-        return Err(format!("HTTP {}", r.status));
+        return Err(status(r.status, ru));
     }
     let title = r.headers.get("profile-title").map(|h| match h.strip_prefix("base64:") {
         Some(b) => kelp_core::util::b64_decode(b).map(|v| String::from_utf8_lossy(&v).into_owned()).unwrap_or_default(),
         None => h.clone(),
     });
     let info = SubInfo::parse(r.headers.get("subscription-userinfo"), r.headers.get("kelp-locked"), r.headers.get("kelp-buy"));
-    Ok(Fetched { links: parse_links(&String::from_utf8_lossy(&r.body)), title, info })
+    Ok(Fetched { links: parse_links(&String::from_utf8_lossy(&r.body)), title: title.filter(|t| !t.trim().is_empty()), info })
+}
+
+pub const SITE: &str = "https://cdn.osmiumvps.com/app/";
+
+/// The newest desktop version on the site (Kelp does not come from a store that would say so).
+pub async fn latest() -> Option<String> {
+    let r = kelp_core::http::get(&format!("{SITE}version.json"), USER_AGENT).await.ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&r.body).ok()?;
+    Some(v.get("desktop")?.get("name")?.as_str()?.to_string())
+}
+
+/// "0.10.1" is newer than "0.9".
+pub fn newer(a: &str, b: &str) -> bool {
+    let n = |s: &str| s.split('.').map(|p| p.trim().parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    let (mut a, mut b) = (n(a), n(b));
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a > b
 }
 
 /// This PC for the free plan: a hash of Windows' machine id, so a reinstall finds the same plan
@@ -294,12 +372,12 @@ fn machine_guid() -> Option<String> {
 /// The free plan (10 GB a month) without Telegram or an account: returns its subscription link.
 pub async fn claim_free(device: &str, ru: bool) -> Result<String, String> {
     let body = serde_json::json!({ "device": device }).to_string();
-    let r = kelp_core::http::post_json("https://cdn.osmiumvps.com/kelp/free", USER_AGENT, &body).await.map_err(|e| e.to_string())?;
+    let r = kelp_core::http::post_json("https://cdn.osmiumvps.com/kelp/free", USER_AGENT, &body).await.map_err(|e| reason(&e, ru))?;
     if r.status == 429 {
         return Err(if ru { "сейчас слишком много запросов, попробуйте позже" } else { "too many requests right now, try again later" }.into());
     }
     if !(200..300).contains(&r.status) {
-        return Err(format!("HTTP {}", r.status));
+        return Err(status(r.status, ru));
     }
     let v: serde_json::Value = serde_json::from_slice(&r.body).map_err(|e| e.to_string())?;
     v.get("sub").and_then(|s| s.as_str()).map(String::from).ok_or_else(|| "no subscription in the answer".into())
@@ -322,6 +400,11 @@ mod tests {
         assert_eq!((i.used, i.total, i.expire, i.left()), (300, 1000, 1893456000, 700));
         assert!(i.buy.is_empty(), "only t.me links are kept");
         assert!(!i.out_of_traffic());
+    }
+    #[test]
+    fn versions() {
+        assert!(newer("0.10.0", "0.9.5") && newer("0.3.1", "0.3") && newer("1.0", "0.99.99"));
+        assert!(!newer("0.3.0", "0.3") && !newer("0.2.9", "0.3.0") && !newer("", "0.3.0"));
     }
     #[test]
     fn links_any_case() {

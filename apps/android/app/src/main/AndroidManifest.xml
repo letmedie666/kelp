@@ -68,6 +68,8 @@
                 android:value="vpn" />
         </service>
 
+        <service android:name=".Keeper" android:exported="false" />
+
         <service
             android:name=".KelpTile"
             android:exported="true"

@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Kelp for the desktop: Slint UI over kelp-core.
+mod autostart;
+mod instance;
 mod state;
 mod sysproxy;
 
@@ -7,7 +9,7 @@ use kelp_core::stats;
 use state::{Mode, Saved, SubInfo};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -41,8 +43,8 @@ impl Session {
 
 /// Themes: deep, surface, line, text, muted, accent, error.
 const THEMES: [(&str, [u32; 7]); 2] = [
-    ("kelp", [0x0D1F1B, 0x15302A, 0x244640, 0xE4EEE8, 0x8BA59B, 0xA3C46C, 0xF0806E]),
-    ("rust", [0x16110E, 0x211A16, 0x3A2E27, 0xF3ECE7, 0xA8998F, 0xF74C00, 0xF0506E]),
+    ("kelp", [0x0D1F1B, 0x15302A, 0x244640, 0xE4EEE8, 0x8FAA9F, 0xA3C46C, 0xF0806E]),
+    ("rust", [0x16110E, 0x231B17, 0x3D3029, 0xF3ECE7, 0xAC9D93, 0xF74C00, 0xF0506E]),
 ];
 /// Accent choices; the first two are the themes' own.
 const ACCENTS: [u32; 6] = [0xA3C46C, 0xF74C00, 0x5AA9E6, 0xA78BFA, 0xF472B6, 0xF5B83D];
@@ -73,8 +75,13 @@ struct App {
     /// After "Remove the limit": subscriptions are checked often, so the payment shows up soon.
     watch_payment_until: Mutex<Option<Instant>>,
     ui: slint::Weak<AppWindow>,
+    tray: Mutex<Option<slint::Weak<Tray>>>,
     ru: bool,
     last: Mutex<(u64, u64, Instant)>,
+    /// Round trip to the server while connected, ms (0 = not measured yet).
+    ping: AtomicI64,
+    /// The local proxy's port in this session: the usual one, or a free one if that is taken.
+    port: AtomicU64,
 }
 
 fn system_is_russian() -> bool {
@@ -86,7 +93,8 @@ fn system_is_russian() -> bool {
     }
     #[cfg(not(windows))]
     {
-        std::env::var("LANG").map(|l| l.starts_with("ru")).unwrap_or(false)
+        // macOS gives programs started from Finder no LANG at all
+        sys_locale::get_locale().is_some_and(|l| l.to_ascii_lowercase().starts_with("ru"))
     }
 }
 
@@ -178,15 +186,47 @@ impl App {
         }
     }
 
-    /// Time for today, the date too for anything older (UTC; good enough for "updated at").
+    /// Time for today, the day for anything older.
     fn updated_at(&self, unix: u64) -> String {
-        let now = state::now();
-        let (h, m) = ((unix % 86_400) / 3600, (unix % 3600) / 60);
-        if unix / 86_400 == now / 86_400 {
-            format!("{h:02}:{m:02}")
+        let local = |t: u64| t as i64 + kelp_core::sys::utc_offset(t as i64);
+        if local(unix) / 86_400 == local(state::now()) / 86_400 {
+            let s = local(unix).rem_euclid(86_400);
+            format!("{} {:02}:{:02}", self.tr("at", "в"), s / 3600, s / 60 % 60)
         } else {
-            format!("{}, {h:02}:{m:02}", self.day(unix))
+            self.day(unix)
         }
+    }
+
+    /// "1 server", "2 servers" in the form that fits the number.
+    fn servers(&self, n: usize) -> String {
+        if !self.ru {
+            return format!("{n} server{}", if n == 1 { "" } else { "s" });
+        }
+        let word = match (n % 10, n % 100) {
+            (1, t) if t != 11 => "сервер",
+            (2..=4, t) if !(12..=14).contains(&t) => "сервера",
+            _ => "серверов",
+        };
+        format!("{n} {word}")
+    }
+
+    /// What went wrong, in words that say what to do. The engine names the cause in brackets: "... [timeout]: ...".
+    fn explain(&self, e: &str) -> String {
+        if e.starts_with("no connection") {
+            return self.tr("The server stopped answering, so the VPN was turned off. The internet works directly now.", "Сервер перестал отвечать, поэтому VPN отключён. Интернет сейчас работает напрямую.").into();
+        }
+        let cause = e.split_once('[').and_then(|(_, r)| r.split_once(']')).map_or("", |(c, _)| c);
+        match cause {
+            "offline" => self.tr("There is no internet right now.", "Сейчас нет интернета."),
+            "keys" => self.tr("The server did not accept the key. Update the subscription in Profiles.", "Сервер не принял ключ. Обновите подписку в профилях."),
+            "dns" => self.tr("The server's address was not found. Check your internet.", "Не нашёл адрес сервера. Проверьте интернет."),
+            "timeout" => self.tr("The server does not answer. Check your internet or pick another server.", "Сервер не отвечает. Проверьте интернет или выберите другой сервер."),
+            "refused" => self.tr("The server refused the connection. Pick another one.", "Сервер отказал в подключении. Выберите другой."),
+            "certificate" => self.tr("The server's certificate is not valid. Pick another server.", "Сертификат сервера недействителен. Выберите другой сервер."),
+            "closed" | "tls" => self.tr("The connection was cut. This network may block the protocol: try another server.", "Соединение оборвалось. Возможно, сеть блокирует этот протокол: попробуйте другой сервер."),
+            _ => return format!("{} {e}", self.tr("Could not connect:", "Не удалось подключиться:")),
+        }
+        .into()
     }
 
     /// Why the plan does not work any more; None while it does.
@@ -225,6 +265,14 @@ impl App {
     }
 
     fn apply_theme(&self, ui: &AppWindow, s: &state::Settings) {
+        let themes: Vec<ThemeItem> = THEMES
+            .iter()
+            .map(|(id, c)| {
+                let own = s.theme == *id && s.accent != 0;
+                ThemeItem { name: if *id == "rust" { "Rust" } else { "Kelp" }.into(), deep: color(c[0]), text: color(c[3]), muted: color(c[4]), accent: color(if own { s.accent } else { c[5] }) }
+            })
+            .collect();
+        ui.set_themes(std::rc::Rc::new(slint::VecModel::from(themes)).into());
         let t = THEMES.iter().find(|t| t.0 == s.theme).unwrap_or(&THEMES[0]).1;
         let p = ui.global::<Pal>();
         p.set_deep(color(t[0]));
@@ -249,7 +297,8 @@ impl App {
             match &cur {
                 Some((pi, srv)) => {
                     ui.set_server_name(srv.name.clone().into());
-                    ui.set_server_info(format!("{}, {}", srv.protocol, s.profiles[*pi].name).into());
+                    let profile = &s.profiles[*pi].name;
+                    ui.set_server_info(if profile.is_empty() { srv.protocol.clone() } else { profile.clone() }.into());
                 }
                 None => {
                     ui.set_server_name("".into());
@@ -267,14 +316,15 @@ impl App {
                 .map(|(pi, p)| {
                     let list = state::servers(p);
                     let n = list.len();
+                    let count = me.servers(n);
                     let info = if busy.contains(&p.id) {
                         me.tr("Updating…", "Обновляю…").to_string()
                     } else if p.url.is_empty() {
-                        format!("{} {n}, {}", me.tr("Servers:", "Серверов:"), me.tr("own links", "свои ссылки"))
+                        format!("{count}, {}", me.tr("own links", "свои ссылки"))
                     } else if p.updated > 0 {
-                        format!("{} {n}, {} {}", me.tr("Servers:", "Серверов:"), me.tr("updated", "обновлено"), me.updated_at(p.updated))
+                        format!("{count}, {} {}", me.tr("updated", "обновлено"), me.updated_at(p.updated))
                     } else {
-                        format!("{} {n}", me.tr("Servers:", "Серверов:"))
+                        count
                     };
                     // Only trouble belongs in the list; the plan itself is on the edit screen.
                     let problem = me.plan_problem(&p.info).or_else(|| if busy.contains(&p.id) { None } else { errors.get(&p.id).cloned() }).unwrap_or_default();
@@ -301,7 +351,7 @@ impl App {
                     let locked: Vec<LockedItem> = p.info.locked.iter().map(|l| LockedItem { name: l.name.clone().into(), protocol: l.protocol.clone().into() }).collect();
                     ProfileItem {
                         id: p.id.clone().into(),
-                        name: if p.name.is_empty() { me.tr("Untitled", "Без названия").into() } else { p.name.clone().into() },
+                        name: if p.name.trim().is_empty() { me.tr("Untitled", "Без названия").into() } else { p.name.clone().into() },
                         info: info.into(),
                         problem: problem.into(),
                         expanded: exp.contains(&p.id),
@@ -317,6 +367,8 @@ impl App {
             ui.set_claim_error(me.claim_error.lock().unwrap().clone().into());
             ui.set_ru_direct(s.settings.ru_direct);
             ui.set_auto_update(s.settings.auto_update);
+            ui.set_autostart(autostart::get());
+            ui.set_update(if state::newer(&s.latest, env!("CARGO_PKG_VERSION")) { s.latest.clone().into() } else { "".into() });
             ui.set_mode(if s.settings.mode == Mode::Tun { 1 } else { 0 });
             ui.set_dns_label(me.dns_label(&s.settings.dns).into());
             let dns_items: Vec<DnsItem> = DNS
@@ -326,7 +378,11 @@ impl App {
             ui.set_dns_items(std::rc::Rc::new(slint::VecModel::from(dns_items)).into());
             let custom = !DNS.iter().any(|d| d.0 == s.settings.dns);
             ui.set_dns_custom_used(custom && ui.get_dns_custom().trim() == s.settings.dns);
-            ui.set_port_text(if s.settings.mode == Mode::Proxy { format!("SOCKS5/HTTP 127.0.0.1:{}", s.settings.port).into() } else { "".into() });
+            let port = match me.port.load(Relaxed) {
+                0 => s.settings.port as u64,
+                p => p,
+            };
+            ui.set_port_text(if s.settings.mode == Mode::Proxy { format!("SOCKS5/HTTP 127.0.0.1:{port}").into() } else { "".into() });
             me.apply_theme(&ui, &s.settings);
             // the plan problem shows under the button while not connected
             drop(s);
@@ -335,7 +391,7 @@ impl App {
     }
 
     fn dns_label(&self, ip: &str) -> String {
-        DNS.iter().find(|d| d.0 == ip).map(|d| format!("{} ({})", self.tr(d.1, d.2), d.0)).unwrap_or_else(|| ip.to_string())
+        DNS.iter().find(|d| d.0 == ip).map(|d| self.tr(d.1, d.2).split(',').next().unwrap_or("").to_string()).unwrap_or_else(|| ip.to_string())
     }
 
     fn set_state(self: &Arc<Self>, st: VState) {
@@ -345,8 +401,24 @@ impl App {
             VState::On(_) => log::info!("state: connected"),
             VState::Failed(e) => log::warn!("state: failed: {e}"),
         }
+        let active = matches!(st, VState::On(_) | VState::Connecting);
+        let word = match st {
+            VState::On(_) => self.tr("connected", "подключено"),
+            VState::Connecting => self.tr("connecting", "подключаю"),
+            _ => self.tr("not connected", "не подключено"),
+        };
         *self.state.lock().unwrap() = st;
+        if let Some(tray) = self.tray.lock().unwrap().as_ref() {
+            let _ = tray.upgrade_in_event_loop(move |t| {
+                t.set_active(active);
+                t.set_status(word.into());
+            });
+        }
         self.tick();
+    }
+
+    fn active(&self) -> bool {
+        matches!(*self.state.lock().unwrap(), VState::On(_) | VState::Connecting)
     }
 
     /// Status, fill, speed, totals: called by the UI timer and on state changes.
@@ -365,14 +437,14 @@ impl App {
                         s if s >= 35 => me.tr("Setting up encryption", "Устанавливаю шифрование"),
                         _ => me.tr("Reaching the server", "Соединяюсь с сервером"),
                     };
-                    (t.to_string(), String::new(), stage.max(10) as f32 / 100.0, 1)
+                    (t.to_string(), me.tr("Click to cancel", "Нажмите, чтобы отменить").to_string(), stage.clamp(10, 90) as f32 / 100.0, 1)
                 }
                 VState::On(since) => {
                     let s = since.elapsed().as_secs();
-                    let ping = stats::PING_MS.load(Relaxed);
+                    let ping = me.ping.load(Relaxed);
                     let mut sub = format!("{}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60);
                     if ping > 0 {
-                        sub += &format!("  •  {} {}", ping, me.tr("ms", "мс"));
+                        sub += &format!("  ·  {} {}", ping, me.tr("ms", "мс"));
                     }
                     (me.tr("Connected", "Подключено").to_string(), sub, 1.0, 2)
                 }
@@ -388,6 +460,7 @@ impl App {
             };
             ui.set_problem_text(match (&st, plan) {
                 (VState::On(_), _) => "".into(),
+                (VState::Connecting, _) => "".into(),
                 (_, Some(p)) => p.into(),
                 (VState::Failed(e), None) => e.clone().into(),
                 _ => "".into(),
@@ -412,8 +485,23 @@ impl App {
     fn connect_clicked(self: &Arc<Self>) {
         let st = self.state.lock().unwrap().clone();
         match st {
-            VState::On(_) | VState::Connecting => self.disconnect(),
-            _ => self.connect(),
+            VState::On(_) | VState::Connecting => {
+                self.want(false);
+                self.disconnect()
+            }
+            _ => {
+                self.want(true);
+                self.connect()
+            }
+        }
+    }
+
+    /// Remembers whether the VPN should be on: started with the computer, Kelp goes on from there.
+    fn want(&self, on: bool) {
+        let mut s = self.saved.lock().unwrap();
+        if s.wanted != on {
+            s.wanted = on;
+            s.save();
         }
     }
 
@@ -459,10 +547,14 @@ impl App {
             return;
         };
         if settings.mode == Mode::Tun && !is_admin() {
+            // Windows asks, and Kelp starts again with the rights (not for a start in the tray: nobody is looking)
+            if cfg!(windows) && self.ui_is_shown() && restart_as_admin() {
+                return self.quit();
+            }
             let msg = if cfg!(windows) {
-                self.tr("Whole-computer mode needs administrator rights: start Kelp as administrator, or switch to System proxy in Settings.", "Режиму «весь компьютер» нужны права администратора: запустите Kelp от имени администратора или переключите режим на «Системный прокси» в настройках.")
+                self.tr("For the whole computer Kelp needs administrator rights. Allow them, or switch to the system proxy in Settings.", "Чтобы вести через VPN весь компьютер, Kelp нужны права администратора. Разрешите их или выберите в настройках системный прокси.")
             } else {
-                self.tr("Whole-computer mode needs root: start Kelp with sudo, or switch to System proxy in Settings.", "Режиму «весь компьютер» нужны права root: запустите Kelp через sudo или переключите режим на «Системный прокси» в настройках.")
+                self.tr("For the whole computer Kelp needs root: start it with sudo, or switch to the system proxy in Settings.", "Чтобы вести через VPN весь компьютер, нужны права root: запустите Kelp через sudo или выберите в настройках системный прокси.")
             };
             self.set_state(VState::Failed(msg.into()));
             return;
@@ -473,6 +565,7 @@ impl App {
         };
         stats::reset();
         stats::stage(stats::STARTING);
+        self.ping.store(0, Relaxed);
         self.set_state(VState::Connecting);
         let id = self.next_session.fetch_add(1, Relaxed) + 1;
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
@@ -517,10 +610,16 @@ impl App {
             presets.push("ru-direct".into());
         }
         let rules_dir = state::dir().join("rules");
+        // another program may sit on the usual port
+        let port = match std::net::TcpListener::bind(("127.0.0.1", s.port)) {
+            Ok(_) => s.port,
+            Err(_) => std::net::TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(s.port),
+        };
+        self.port.store(port as u64, Relaxed);
         let inbound = if s.mode == Mode::Tun {
             serde_json::json!({"type": "tun", "auto_route": true, "mtu": 1500})
         } else {
-            serde_json::json!({"type": "mixed", "listen": format!("127.0.0.1:{}", s.port)})
+            serde_json::json!({"type": "mixed", "listen": format!("127.0.0.1:{port}")})
         };
         let cfg_json = serde_json::json!({
             "log_level": "info",
@@ -535,12 +634,11 @@ impl App {
         let cfg = kelp_core::config::parse(&cfg_json.to_string()).map_err(|e| e.to_string())?;
         let engine = kelp_core::engine::Engine::new(&cfg).map_err(|e| e.to_string())?;
         let proxy = engine.outbound("proxy").map_err(|e| e.to_string())?;
-        let server_err = || self.tr("The server is not responding. Check your internet or pick another server.", "Сервер не отвечает. Проверьте интернет или выберите другой сервер.").to_string();
 
-        // Pre-flight: nothing on the PC changes unless the server answers.
+        // Pre-flight: nothing on the PC changes unless the server answers (with TUN the engine does this itself).
         if s.mode == Mode::Proxy {
             tokio::select! {
-                r = kelp_core::health::probe(&proxy) => r.map_err(|_| server_err())?,
+                r = kelp_core::health::first_check(&proxy) => r.map_err(|e| self.explain(&e.to_string()))?,
                 _ = &mut stop => return Ok(()),
             }
             stats::stage(stats::ANSWERED);
@@ -549,22 +647,30 @@ impl App {
         let cfg2 = cfg.clone();
         let mut core = tokio::spawn(async move { kelp_core::engine::run_engine(e2, &cfg2).await });
         if s.mode == Mode::Proxy {
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            // the local port opens at once, or the engine is already gone with the reason
+            if let Ok(r) = tokio::time::timeout(Duration::from_millis(150), &mut core).await {
+                return Err(match r {
+                    Ok(Err(e)) => self.explain(&e.to_string()),
+                    Ok(Ok(())) => String::new(),
+                    Err(e) => e.to_string(),
+                });
+            }
             if std::env::var_os("KELP_NO_SYSPROXY").is_none() {
                 // under the session lock: a stop in the meantime already restored the proxy
                 let g = self.session.lock().unwrap();
                 if !g.as_ref().is_some_and(|x| x.id == id) {
                     return Ok(());
                 }
-                match sysproxy::enable(s.port) {
+                match sysproxy::enable(port) {
                     Ok(()) => {}
                     // macOS and Linux desktops differ: the local proxy keeps working, set it by hand
-                    Err(e) if !cfg!(windows) => log::warn!("system proxy not set ({e}): use SOCKS5/HTTP 127.0.0.1:{} by hand", s.port),
+                    Err(e) if !cfg!(windows) => log::warn!("system proxy not set ({e}): use SOCKS5/HTTP 127.0.0.1:{port} by hand"),
                     Err(e) => return Err(e.to_string()),
                 }
             }
             stats::stage(stats::UP_STAGE);
             self.set_state(VState::On(Instant::now()));
+            self.refresh(); // the port may be another one
         } else {
             let me = self.clone();
             tokio::spawn(async move {
@@ -577,23 +683,58 @@ impl App {
             });
         }
         *self.last.lock().unwrap() = (0, 0, Instant::now());
-        let watchdog = kelp_core::health::watchdog(&engine.health, proxy.clone());
+        let (me, via) = (self.clone(), proxy.clone());
+        tokio::spawn(async move {
+            while me.is_current(id) {
+                if matches!(*me.state.lock().unwrap(), VState::On(_)) {
+                    if let Ok(d) = kelp_core::tools::ping_test(&via).await {
+                        me.ping.store(d.as_millis().max(1) as i64, Relaxed);
+                    }
+                    tokio::time::sleep(Duration::from_secs(20)).await;
+                } else {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                }
+            }
+        });
+        // (the TUN inbound has a watchdog of its own)
+        let watchdog = async {
+            if s.mode == Mode::Tun {
+                std::future::pending::<()>().await;
+            }
+            kelp_core::health::watchdog(&engine.health, proxy.clone()).await
+        };
         tokio::select! {
             r = &mut core => match r {
                 Ok(Ok(())) => Ok(()),
-                Ok(Err(e)) => Err(if e.kind() == std::io::ErrorKind::NotConnected { server_err() } else { e.to_string() }),
+                Ok(Err(e)) => Err(self.explain(&e.to_string())),
                 Err(e) => Err(e.to_string()),
             },
             _ = &mut stop => Ok(()),
-            e = watchdog => {
-                log::warn!("{e}");
-                Err(self.tr("Lost the connection to the server, the VPN was turned off.", "Связь с сервером пропала, VPN отключён.").to_string())
-            }
+            e = watchdog => Err(self.explain(&e.to_string())),
         }
     }
 
+    fn ui_is_shown(&self) -> bool {
+        SHOWN.load(Relaxed)
+    }
+
+    /// Brings the window up: from the tray, or because Kelp was started again.
+    fn show(&self) {
+        let _ = self.ui.upgrade_in_event_loop(|ui| {
+            SHOWN.store(true, Relaxed);
+            let _ = ui.show();
+            ui.window().set_minimized(false);
+            to_front();
+        });
+    }
+
+    fn quit(self: &Arc<Self>) {
+        self.disconnect();
+        let _ = slint::quit_event_loop();
+    }
+
     fn select(self: &Arc<Self>, profile: String, index: usize) {
-        let connected = matches!(*self.state.lock().unwrap(), VState::On(_) | VState::Connecting);
+        let connected = self.active();
         let changed = {
             let mut s = self.saved.lock().unwrap();
             let before = s.current().map(|c| c.1.link);
@@ -612,7 +753,7 @@ impl App {
     fn settings_changed(self: &Arc<Self>) {
         self.saved.lock().unwrap().save();
         self.refresh();
-        if matches!(*self.state.lock().unwrap(), VState::On(_) | VState::Connecting) {
+        if self.active() {
             self.reconnect();
         }
     }
@@ -631,7 +772,7 @@ impl App {
         });
         self.rt.spawn(async move {
             let is_url = source.starts_with("http");
-            let r = if is_url { state::fetch(&source).await } else { Ok(state::Fetched { links: state::parse_links(&source), title: None, info: SubInfo::default() }) };
+            let r = if is_url { state::fetch(&source, me.ru).await } else { Ok(state::Fetched { links: state::parse_links(&source), title: None, info: SubInfo::default() }) };
             let mut reconnect = false;
             let err = match r {
                 Ok(f) if f.links.is_empty() => Some(me.tr("No servers Kelp can open were found.", "Не нашёл серверов, которые Kelp умеет открывать.").to_string()),
@@ -669,7 +810,7 @@ impl App {
             };
             me.errors.lock().unwrap().remove(&id);
             me.refresh();
-            if reconnect && matches!(*me.state.lock().unwrap(), VState::On(_) | VState::Connecting) {
+            if reconnect && me.active() {
                 me.reconnect();
             }
             let _ = me.ui.upgrade_in_event_loop(move |ui| {
@@ -706,7 +847,8 @@ impl App {
         let mut flipped_current = false;
         let mut set = tokio::task::JoinSet::new();
         for (id, url) in due {
-            set.spawn(async move { (id, state::fetch(&url).await) });
+            let ru = self.ru;
+            set.spawn(async move { (id, state::fetch(&url, ru).await) });
         }
         while let Some(Ok((id, r))) = set.join_next().await {
             let mut s = self.saved.lock().unwrap();
@@ -816,7 +958,7 @@ impl App {
                 state::device_hash(&s.install_id)
             };
             let r = match state::claim_free(&device, me.ru).await {
-                Ok(url) => state::fetch(&url).await.map(|f| (url, f)),
+                Ok(url) => state::fetch(&url, me.ru).await.map(|f| (url, f)),
                 Err(e) => Err(e),
             };
             match r {
@@ -864,6 +1006,16 @@ impl App {
                 if auto {
                     me.update_due(570, None, false).await;
                 }
+                if state::now().saturating_sub(me.saved.lock().unwrap().latest_checked) > 20 * 3600 {
+                    if let Some(v) = state::latest().await {
+                        let mut s = me.saved.lock().unwrap();
+                        s.latest = v;
+                        s.latest_checked = state::now();
+                        s.save();
+                        drop(s);
+                        me.refresh();
+                    }
+                }
                 tokio::time::sleep(Duration::from_secs(if watching { 15 } else { 60 })).await;
             }
         });
@@ -875,15 +1027,103 @@ impl App {
     }
 }
 
+/// The window is on the screen (not only in the tray).
+static SHOWN: AtomicBool = AtomicBool::new(false);
+
 #[cfg(windows)]
-fn open_url(url: &str) {
+fn shell(verb: &str, what: &str, args: &str) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
-    let (op, u) = (w("open"), w(url));
-    // SAFETY: both strings are NUL-terminated UTF-16 that live until the call returns.
-    unsafe {
-        ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+    let (v, f, a) = (w(verb), w(what), w(args));
+    // SAFETY: the strings are NUL-terminated UTF-16 that live until the call returns.
+    unsafe { ShellExecuteW(std::ptr::null_mut(), v.as_ptr(), f.as_ptr(), a.as_ptr(), std::ptr::null(), 1) as isize > 32 }
+}
+
+#[cfg(windows)]
+fn open_url(url: &str) {
+    shell("open", url, "");
+}
+
+/// Windows asks for the rights; true: a new Kelp is starting with them, this one should close.
+#[cfg(windows)]
+fn restart_as_admin() -> bool {
+    std::env::current_exe().is_ok_and(|exe| shell("runas", &exe.to_string_lossy(), "--connect"))
+}
+
+#[cfg(not(windows))]
+fn restart_as_admin() -> bool {
+    false
+}
+
+/// Our window over the others (Windows only lets it blink if somebody else is being typed into).
+fn to_front() {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow};
+        let title: Vec<u16> = "Kelp\0".encode_utf16().collect();
+        // SAFETY: a NUL-terminated title; a missing window is a null handle, which the call ignores.
+        unsafe {
+            SetForegroundWindow(FindWindowW(std::ptr::null(), title.as_ptr()));
+        }
     }
+}
+
+/// How high the window can be: a 15-inch laptop at 150 % has only 720 points, part of them under the taskbar.
+fn window_height() -> f32 {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETWORKAREA};
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: writes one RECT, which is right here.
+        let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut r as *mut RECT as *mut _, 0) } != 0;
+        // SAFETY: no arguments.
+        let scale = unsafe { GetDpiForSystem() } as f32 / 96.0;
+        if ok && scale > 0.0 {
+            // the title bar and a little air
+            return ((r.bottom - r.top) as f32 / scale - 44.0).clamp(540.0, 760.0);
+        }
+        760.0
+    }
+    #[cfg(not(windows))]
+    {
+        700.0
+    }
+}
+
+#[cfg(windows)]
+fn clipboard_text() -> String {
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows_sys::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    // SAFETY: standard clipboard sequence; the text is copied out before the clipboard is closed, and
+    // never read past the size the system gives for it.
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return String::new();
+        }
+        let mut out = String::new();
+        let h = GetClipboardData(13);
+        if !h.is_null() {
+            let p = GlobalLock(h as _) as *const u16;
+            if !p.is_null() {
+                let all = std::slice::from_raw_parts(p, GlobalSize(h as _) / 2);
+                out = String::from_utf16_lossy(all.split(|c| *c == 0).next().unwrap_or(&[]));
+                GlobalUnlock(h as _);
+            }
+        }
+        CloseClipboard();
+        out
+    }
+}
+
+#[cfg(not(windows))]
+fn clipboard_text() -> String {
+    let mut g = CLIPBOARD.lock().unwrap();
+    if g.is_none() {
+        *g = arboard::Clipboard::new().ok();
+    }
+    g.as_mut().and_then(|c| c.get_text().ok()).unwrap_or_default()
 }
 
 #[cfg(not(windows))]
@@ -934,6 +1174,14 @@ fn copy_to_clipboard(text: &str) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let arg = |a: &str| std::env::args().any(|x| x == a);
+    if arg("--restore-proxy") {
+        // Windows starts this once after a session that ended without putting the proxy back
+        sysproxy::restore();
+        return Ok(());
+    }
+    // `--connect`: Kelp started itself again with administrator rights; the old one makes room
+    let Some(one) = instance::claim(arg("--connect")) else { return Ok(()) };
     // A previous crash may have left the system proxy pointing at us.
     sysproxy::restore();
     kelp_core::logger::init("info");
@@ -958,6 +1206,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // locale by itself, which may differ from the UI language the rest of Kelp follows).
     let _ = slint::select_bundled_translation(if ru { "ru" } else { "en" });
     ui.set_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_win_height(window_height());
     let app = Arc::new(App {
         saved: Mutex::new(Saved::load()),
         rt: tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("runtime"),
@@ -973,9 +1222,66 @@ fn main() -> Result<(), slint::PlatformError> {
         claim_error: Mutex::new(String::new()),
         watch_payment_until: Mutex::new(None),
         ui: ui.as_weak(),
+        tray: Mutex::new(None),
         ru,
         last: Mutex::new((0, 0, Instant::now())),
+        ping: AtomicI64::new(0),
+        port: AtomicU64::new(0),
     });
+    let a = app.clone();
+    one.listen(move |word| match word {
+        instance::Word::Show => a.show(),
+        instance::Word::Quit => a.quit(),
+    });
+    // The tray may be missing (some Linux desktops have none): Kelp works without it.
+    let tray = Tray::new().ok();
+    if let Some(t) = &tray {
+        *app.tray.lock().unwrap() = Some(t.as_weak());
+        t.set_status(app.tr("not connected", "не подключено").into());
+        let a = app.clone();
+        t.on_open(move || a.show());
+        let a = app.clone();
+        t.on_toggle(move || a.connect_clicked());
+        let a = app.clone();
+        t.on_quit(move || {
+            a.want(false);
+            a.quit();
+        });
+        let _ = t.show();
+    }
+    // Closing the window is not switching the VPN off: while it is on, Kelp stays in the tray.
+    let a = app.clone();
+    let in_tray = tray.is_some() && !cfg!(target_os = "linux");
+    ui.window().on_close_requested(move || {
+        if !a.active() {
+            let _ = slint::quit_event_loop();
+            return slint::CloseRequestResponse::HideWindow;
+        }
+        if in_tray {
+            SHOWN.store(false, Relaxed);
+            return slint::CloseRequestResponse::HideWindow;
+        }
+        // whether this desktop shows a tray is not known: never leave the VPN on with no way to it
+        if let Some(ui) = a.ui.upgrade() {
+            ui.window().set_minimized(true);
+        }
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+    // Logout, shutdown, Ctrl+C: the system proxy goes back to what it was.
+    #[cfg(unix)]
+    {
+        let a = app.clone();
+        app.rt.spawn(async move {
+            use tokio::signal::unix::{signal, SignalKind};
+            let (Ok(mut t), Ok(mut i), Ok(mut h)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt()), signal(SignalKind::hangup())) else { return };
+            tokio::select! {
+                _ = t.recv() => {}
+                _ = i.recv() => {}
+                _ = h.recv() => {}
+            }
+            a.quit();
+        });
+    }
     {
         let s = app.saved.lock().unwrap();
         if let Some(pk) = s.pick.clone() {
@@ -984,6 +1290,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let custom = &s.settings.dns;
         if !DNS.iter().any(|d| d.0 == custom) {
             ui.set_dns_custom(custom.clone().into());
+            ui.set_dns_custom_good(true);
         }
     }
     app.refresh();
@@ -1044,7 +1351,7 @@ fn main() -> Result<(), slint::PlatformError> {
             s.save();
             cur.as_deref() == Some(id.as_str())
         };
-        if was_current && matches!(*a.state.lock().unwrap(), VState::On(_) | VState::Connecting) {
+        if was_current && a.active() {
             a.disconnect();
         }
         a.refresh();
@@ -1064,16 +1371,33 @@ fn main() -> Result<(), slint::PlatformError> {
         a.refresh();
     });
     let a = app.clone();
+    ui.on_set_autostart(move |v| {
+        if let Err(e) = autostart::set(v) {
+            log::warn!("start with the computer: {e}");
+        }
+        a.refresh();
+    });
+    let a = app.clone();
+    ui.on_paste_source(move || {
+        if let Some(ui) = a.ui.upgrade() {
+            ui.set_edit_source(clipboard_text().trim().into());
+        }
+    });
+    let a = app.clone();
     ui.on_set_mode(move |m| {
         a.saved.lock().unwrap().settings.mode = if m == 1 { Mode::Tun } else { Mode::Proxy };
         a.settings_changed();
     });
     let a = app.clone();
     ui.on_open_dns(move || {
-        let _ = a.ui.upgrade_in_event_loop(|ui| {
-            ui.set_dns_bad(false);
-            ui.set_page(3);
-        });
+        let _ = a.ui.upgrade_in_event_loop(|ui| ui.set_page(3));
+    });
+    let a = app.clone();
+    ui.on_dns_typed(move |v| {
+        if let Some(ui) = a.ui.upgrade() {
+            ui.set_dns_custom_good(valid_dns(v.trim()));
+            ui.set_dns_custom_used(v.trim() == a.saved.lock().unwrap().settings.dns);
+        }
     });
     let a = app.clone();
     ui.on_pick_dns(move |ip| {
@@ -1083,9 +1407,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let a = app.clone();
     ui.on_use_custom_dns(move |v| {
         let v = v.trim().to_string();
-        let ok = valid_dns(&v);
-        let _ = a.ui.upgrade_in_event_loop(move |ui| ui.set_dns_bad(!ok));
-        if ok {
+        if valid_dns(&v) {
             a.set_dns(v);
             let _ = a.ui.upgrade_in_event_loop(|ui| ui.set_page(0));
         }
@@ -1117,6 +1439,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_claim_free(move || a.claim_free());
     let a = app.clone();
     ui.on_open_buy(move |url| a.open_buy(url.to_string()));
+    ui.on_open_site(|| open_url(state::SITE));
     let a = app.clone();
     ui.on_open_log(move || {
         let _ = a.ui.upgrade_in_event_loop(|ui| {
@@ -1124,14 +1447,26 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_page(2);
         });
     });
-    ui.on_copy_log(|| copy_to_clipboard(&kelp_core::logger::recent().join("\n")));
+    let a = app.clone();
+    ui.on_copy_log(move || {
+        copy_to_clipboard(&kelp_core::logger::recent().join("\n"));
+        if let Some(ui) = a.ui.upgrade() {
+            ui.set_copied(true);
+            let w = ui.as_weak();
+            slint::Timer::single_shot(Duration::from_millis(1500), move || {
+                if let Some(ui) = w.upgrade() {
+                    ui.set_copied(false);
+                }
+            });
+        }
+    });
 
     // One light timer: stats while connected, stage while connecting, log while visible.
     let a = app.clone();
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
         let st = a.state.lock().unwrap().clone();
-        if matches!(st, VState::Connecting | VState::On(_)) {
+        if matches!(st, VState::Connecting | VState::On(_)) && SHOWN.load(Relaxed) {
             a.tick();
         }
         if let Some(ui) = a.ui.upgrade() {
@@ -1141,12 +1476,20 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     });
 
-    // Test hook: press "connect" on start (no mouse needed).
-    if std::env::var_os("KELP_AUTOCONNECT").is_some() {
-        app.connect_clicked();
+    // `KELP_AUTOCONNECT` is for the tests: "connect" pressed on start, no mouse needed.
+    let quiet = arg("--tray") && tray.is_some();
+    let go_on = quiet && app.saved.lock().unwrap().wanted;
+    if !quiet {
+        ui.show()?;
+        SHOWN.store(true, Relaxed);
     }
-    let r = ui.run();
+    if arg("--connect") || go_on || std::env::var_os("KELP_AUTOCONNECT").is_some() {
+        app.want(true);
+        app.connect();
+    }
+    let r = slint::run_event_loop_until_quit();
     app.disconnect();
     sysproxy::restore();
+    instance::forget();
     r
 }

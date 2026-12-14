@@ -210,7 +210,7 @@ pub extern "system" fn Java_app_kelp_client_Core_urlTest(mut env: JNIEnv, _: JCl
     }
 }
 
-/// Delay through the running tunnel in ms (-1 if not connected or failed).
+/// Ping of the server in use, measured like those in the list, in ms (-1 if not connected or failed).
 #[no_mangle]
 pub extern "system" fn Java_app_kelp_client_Core_tunnelPing(_: JNIEnv, _: JClass) -> jlong {
     let cur = kelp_core::engine::CURRENT.lock().unwrap().clone();
@@ -218,7 +218,7 @@ pub extern "system" fn Java_app_kelp_client_Core_tunnelPing(_: JNIEnv, _: JClass
     let Ok(ob) = engine.outbound("proxy") else { return -1 };
     let (tx, rx) = std::sync::mpsc::channel();
     handle.spawn(async move {
-        let _ = tx.send(kelp_core::tools::url_test(&ob).await);
+        let _ = tx.send(kelp_core::tools::ping_test(&ob).await);
     });
     match rx.recv_timeout(Duration::from_secs(10)) {
         Ok(Ok(d)) => d.as_millis() as i64,

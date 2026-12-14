@@ -35,6 +35,16 @@ mod imp {
         Ok(())
     }
 
+    /// Windows runs this once at the next logon, whatever ended this session: shutdown, crash, power cut.
+    pub fn restore_at_logon(on: bool) {
+        let Ok((k, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\Microsoft\Windows\CurrentVersion\RunOnce") else { return };
+        if !on {
+            let _ = k.delete_value("KelpProxy");
+        } else if let Ok(exe) = std::env::current_exe() {
+            let _ = k.set_value("KelpProxy", &format!("\"{}\" --restore-proxy", exe.display()));
+        }
+    }
+
     fn notify() {
         use windows_sys::Win32::Networking::WinInet::{InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED};
         // SAFETY: documented way to make running apps reload proxy settings; no buffers passed.
@@ -52,6 +62,7 @@ pub fn enable(port: u16) -> std::io::Result<()> {
         let b = serde_json::json!({ "enable": e, "server": s, "override": o });
         std::fs::write(backup_path(), b.to_string())?;
     }
+    imp::restore_at_logon(true);
     imp::write(
         1,
         &format!("127.0.0.1:{port}"),
@@ -71,6 +82,7 @@ pub fn restore() {
     );
     if ok.is_ok() {
         let _ = std::fs::remove_file(backup_path());
+        imp::restore_at_logon(false);
     }
 }
 
@@ -253,6 +265,7 @@ pub fn enable(port: u16) -> std::io::Result<()> {
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         let saved = serde_json::Value::Null;
         std::fs::write(backup_path(), saved.to_string())?;
+        crate::state::give_back(&backup_path());
     }
     #[cfg(target_os = "macos")]
     return mac::set(port);

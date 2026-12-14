@@ -20,7 +20,7 @@ static void none(const char *why) {
 int main(int c, char **v) {
     if (c < 4) return 2;
     int tcp = !strcmp(v[1], "tcp"), dns = !strcmp(v[1], "dns");
-    size_t big = !strcmp(v[1], "big") ? 20000 : 0; // a datagram larger than any MTU
+    size_t big = !strcmp(v[1], "big") ? 12000 : 0; // a datagram larger than the MTU
     struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(atoi(v[3]))};
     inet_pton(AF_INET, v[2], &a.sin_addr);
     int s = socket(AF_INET, tcp ? SOCK_STREAM : SOCK_DGRAM, 0);

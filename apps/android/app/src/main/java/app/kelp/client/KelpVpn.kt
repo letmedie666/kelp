@@ -242,6 +242,7 @@ class KelpVpn : VpnService() {
             else if (Core.isUp()) {
                 _state.value = VpnState.On(System.currentTimeMillis())
                 failures = 0
+                Keeper.start(this@KelpVpn)
                 tickLast = 0L
                 main.removeCallbacks(tick)
                 main.post(tick)
@@ -258,6 +259,7 @@ class KelpVpn : VpnService() {
             held = null
         }
         store.wanted = false
+        Keeper.stop(this)
         _state.value = if (err.isEmpty()) VpnState.Off else VpnState.Failed(err)
         stopForeground(STOP_FOREGROUND_REMOVE)
         // The phone is without the VPN now and its owner is not looking at Kelp: say so.

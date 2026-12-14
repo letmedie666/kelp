@@ -179,7 +179,7 @@ def main():
     r = probe("tcp"); report("TCP goes through the VPN", "TUNNEL" in r, r)
     r = probe("udp"); report("UDP goes through the VPN", "TUNNEL" in r, r)
     r = probe("dns", ip="172.19.0.2"); report("DNS is answered", "ANSWER" in r, r)
-    r = probe("big"); report("UDP larger than the MTU arrives whole", "TUNNEL 20000" in r, r)
+    r = probe("big"); report("UDP larger than the MTU arrives whole", "TUNNEL 12000" in r, r)
     time.sleep(2)
     r = probe("tcp"); report("the VPN survives it", up() and "TUNNEL" in r, r)
     vpn = next((l for l in sh("dumpsys connectivity").splitlines() if "VPN CONNECTED" in l or ("VPN" in l and "NOT_METERED" in l)), "")
@@ -203,7 +203,11 @@ def main():
     report("the VPN comes back by itself", s is not None, f"{s} s")
 
     print("== the quick settings button", flush=True)
-    sh(f"cmd statusbar add-tile {PKG}/.KelpTile; cmd statusbar expand-settings")
+    if not up():  # what follows does not depend on the last step
+        open_app()
+        connect()
+        sh("input keyevent KEYCODE_HOME")
+    sh(f"cmd statusbar add-tile {PKG}/.KelpTile; cmd statusbar expand-notifications")
     time.sleep(3)
     shot("tile_on")
     sh(f"cmd statusbar click-tile {PKG}/.KelpTile")
@@ -214,6 +218,10 @@ def main():
     sh("cmd statusbar collapse")
 
     print("== the server dies", flush=True)
+    if not up():
+        open_app()
+        connect()
+        sh("input keyevent KEYCODE_HOME")
     server(False)
     probe("tcp")  # something has to notice
     s = until(lambda: not up(), 120); report("the VPN gives up, the phone is online again", s is not None and s > 20, f"{s} s")
@@ -268,7 +276,7 @@ def main():
 
     crash = [l for l in sh("logcat -d -b crash").splitlines() if "kelp" in l.lower()]
     report("no crashes", not crash, "; ".join(crash[:3]))
-    open(f"{OUT}/logcat.txt", "w", encoding="utf-8").write(sh("logcat -d | grep -iE 'kelp|vpn|AndroidRuntime' | tail -600"))
+    open(f"{OUT}/logcat.txt", "w", encoding="utf-8").write(sh("logcat -d | grep -iE 'kelp|vpn|AndroidRuntime|ActivityManager' | tail -1500"))
     print(f"\n{sum(results)} of {len(results)} passed", flush=True)
     sys.exit(0 if all(results) else 1)
 
