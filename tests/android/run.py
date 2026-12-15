@@ -354,7 +354,8 @@ def main():
     reboot()
     s = until(lambda: up() and works(), 120); report("the VPN that was on is on again", s is not None, f"{s} s after the boot")
     if s is None:
-        why("app.kelp.client|Background start|not allowed|Kelp *:|KelpVpn|Vpn *:", 40)
+        why("/Kelp |/Vpn |app.kelp.client/.KelpVpn|Background start|not allowed", 40)
+        print("      " + sh(f"dumpsys activity services {PKG} | head -40").replace("\n", "\n      "), flush=True)
 
     print("== always-on VPN after a reboot", flush=True)
     sh("settings put global hide_error_dialogs 1; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard")

@@ -442,6 +442,6 @@ class KelpVpn : VpnService() {
         runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(STATUS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(STATUS, n)
-        }
+        }.onFailure { Log.i("Kelp", "no foreground: $it") }
     }
 }
