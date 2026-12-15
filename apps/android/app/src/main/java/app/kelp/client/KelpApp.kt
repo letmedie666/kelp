@@ -25,7 +25,7 @@ class KelpApp : Application() {
         if (!store.wanted || now - store.revived in 0..60_000) return
         store.revived = now
         Handler(Looper.getMainLooper()).postDelayed({
-            if (store.wanted && !KelpVpn.state.value.active) runCatching { KelpVpn.start(this) }
+            if (store.wanted && !KelpVpn.state.value.active) runCatching { KelpVpn.start(this) }.onFailure { android.util.Log.i("Kelp", "not now: $it") }
         }, 1_000)
     }
 

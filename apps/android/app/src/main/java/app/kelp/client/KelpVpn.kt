@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import android.os.PowerManager
 import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +100,7 @@ class KelpVpn : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStart = startId
+        Log.i("Kelp", "start #$startId ${intent?.action ?: "(by the system)"}, wanted ${store.wanted}")
         if (intent?.action == ACTION_STOP) {
             disconnect()
             return START_NOT_STICKY
@@ -137,6 +139,7 @@ class KelpVpn : VpnService() {
         serverName = server.name
         _ping.value = -1L
         if (cm.activeNetwork == null) {
+            Log.i("Kelp", "no network yet")
             _state.value = VpnState.Waiting
             nm.notify(STATUS, notification(t(R.string.state_waiting), null))
             // The network may be there and only kept from us for a moment (a battery saver, right
@@ -274,6 +277,7 @@ class KelpVpn : VpnService() {
     }
 
     private fun finish(err: String) {
+        Log.i("Kelp", "finished: ${err.ifEmpty { "-" }.take(160)}")
         listOf(retry, watch, tick).forEach(main::removeCallbacks)
         synchronized(this) {
             held?.let { runCatching { it.close() } }
