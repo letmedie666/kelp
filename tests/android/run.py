@@ -337,10 +337,11 @@ def main():
     report("the VPN still works after all that", "TUNNEL" in r, r)
 
     def reboot():
-        time.sleep(6)  # the system writes its settings with a delay
-        sh("sync")
-        adb("reboot")
-        time.sleep(10)
+        # The way a person does it: "adb reboot" pulls the plug, and the system loses what it had not
+        # written yet (the permission to be a VPN app among it).
+        time.sleep(2)
+        adb("shell", "svc power reboot", timeout=30)
+        time.sleep(20)
         adb("wait-for-device", timeout=180)
         until(lambda: sh("getprop sys.boot_completed") == "1", 180)
         adb("root")
