@@ -84,6 +84,8 @@
     <string name="u_gb">%.2f ГБ</string>
     <string name="no_answer">Нет ответа</string>
     <string name="sec_look">Оформление</string>
+    <string name="language">Язык</string>
+    <string name="lang_system">Как на телефоне</string>
     <string name="theme_kelp">Kelp</string>
     <string name="theme_rust">Rust</string>
     <string name="accent">Цвет акцента</string>
@@ -134,7 +136,7 @@
     <string name="err_tls">не удалось установить защищённое соединение</string>
     <string name="err_bad_link">ссылка неправильная</string>
     <string name="own_links">свои ссылки</string>
-    <string name="updated">обновлено %s</string>
+    <string name="updated">обн. %s</string>
     <string name="at_time">в %s</string>
     <string name="paste">Вставить</string>
     <string name="clear">Очистить</string>

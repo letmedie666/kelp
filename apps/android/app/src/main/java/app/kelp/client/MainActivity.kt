@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
     /** Grows every time the app comes to the front. */
     private val resumed = mutableIntStateOf(0)
 
+    override fun attachBaseContext(base: android.content.Context) = super.attachBaseContext(Lang.wrap(base))
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
@@ -287,8 +289,8 @@ private fun App(store: Store, deepLink: MutableState<String?>, resumed: IntState
         else if (profiles.any { it.url.isNotBlank() && (it.info.buy.isNotEmpty() || state is VpnState.Failed) }) {
             withContext(Dispatchers.IO) { store.updateAll(olderThanMs = 15_000) }
         }
-        withContext(Dispatchers.IO) { store.checkUpdate() }
-        update = store.update()
+        if (!BuildConfig.PLAY) withContext(Dispatchers.IO) { store.checkUpdate() }
+        update = if (BuildConfig.PLAY) null else store.update()
     }
     LaunchedEffect(deepLink.value) {
         deepLink.value?.let { link ->

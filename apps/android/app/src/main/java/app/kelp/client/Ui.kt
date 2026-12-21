@@ -191,7 +191,7 @@ fun ChoiceRow(title: String, hint: String?, picked: Boolean, onClick: () -> Unit
 @Composable
 fun Toggle(on: Boolean) {
     val track by animateColorAsState(if (on) K.Kelp else K.Line, tween(180), label = "track")
-    val thumb by animateColorAsState(if (on) K.Deep else K.Muted, tween(180), label = "thumb")
+    val thumb by animateColorAsState(if (on) Color.White else K.Muted, tween(180), label = "thumb")
     val x by animateDpAsState(if (on) 23.dp else 3.dp, tween(180), label = "x")
     Box(Modifier.size(width = 48.dp, height = 28.dp).clip(CircleShape).background(track)) {
         Box(Modifier.offset { IntOffset(x.roundToPx(), 3.dp.roundToPx()) }.size(22.dp).clip(CircleShape).background(thumb))

@@ -56,7 +56,9 @@ fun Profiles(
             // subscriptions first, so the fresh servers are the ones pinged
             val list = onRefresh()
             val links = list.filter { it.id in open }.ifEmpty { list }.flatMap { it.servers }.map { it.link }.distinct()
-            links.forEach { delays[it] = TESTING }
+            val live = if (vpn is VpnState.On) list.resolve(pick)?.second?.link else null
+            // a call room cannot be tried without joining it: no spinner for what will never answer
+            links.forEach { delays[it] = if (it.startsWith("olcrtc://") && it != live) UNKNOWN else TESTING }
             val turns = Semaphore(4)
             links.map { l ->
                 launch {
@@ -65,8 +67,7 @@ fun Profiles(
                             when {
                                 // The one in use through its live tunnel: a second connection with the same
                                 // keys would push the first one out (WireGuard).
-                                vpn is VpnState.On && list.resolve(pick)?.second?.link == l -> Core.tunnelPing()
-                                // a call room cannot be tried without joining it
+                                l == live -> Core.tunnelPing()
                                 l.startsWith("olcrtc://") -> UNKNOWN
                                 else -> Core.urlTest(l)
                             }
@@ -130,8 +131,8 @@ private fun ProfileCard(
                 BasicText(
                     when {
                         busy -> t(R.string.updating)
-                        p.url.isBlank() -> "$n, " + t(R.string.own_links)
-                        p.updated > 0 -> "$n, " + t(R.string.updated, moment(p.updated))
+                        p.url.isBlank() -> "$n · " + t(R.string.own_links)
+                        p.updated > 0 -> "$n · " + t(R.string.updated, shortMoment(p.updated))
                         else -> n
                     },
                     style = Type.Small, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -160,7 +161,7 @@ private fun ProfileCard(
                 }
                 p.info.locked.forEach { l ->
                     Row(
-                        Modifier.fillMaxWidth().clickable(onClickLabel = t(R.string.buy_sub)) { openUrl(ctx, p.info.buy) }.heightIn(min = 60.dp).padding(horizontal = INSET, vertical = 13.dp),
+                        Modifier.fillMaxWidth().clickable(enabled = p.info.buy.isNotEmpty(), onClickLabel = t(R.string.buy_sub)) { openUrl(ctx, p.info.buy) }.heightIn(min = 60.dp).padding(horizontal = INSET, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {

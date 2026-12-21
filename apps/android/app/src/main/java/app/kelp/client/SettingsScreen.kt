@@ -16,6 +16,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -78,14 +79,22 @@ fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onDns: () -> Unit,
             Divider()
             SwitchRow(t(R.string.auto_update), t(R.string.auto_update_hint), s.autoUpdate) { onChange(s.copy(autoUpdate = it)) }
         }
-        SectionLabel(t(R.string.our_vpn))
-        Group {
+        if (!BuildConfig.PLAY) SectionLabel(t(R.string.our_vpn))
+        if (!BuildConfig.PLAY) Group {
             LinkRow(t(R.string.buy_sub)) { openUrl(ctx, "https://t.me/bourbonvpnbot") }
             Divider()
             LinkRow(t(R.string.our_channel)) { openUrl(ctx, "https://t.me/bourbonvpn") }
         }
         SectionLabel(t(R.string.sec_look))
         Look(s, onChange)
+        SectionLabel(t(R.string.language))
+        Group {
+            val now = Lang.get(ctx)
+            (listOf("" to t(R.string.lang_system)) + Lang.ALL).forEachIndexed { i, (tag, name) ->
+                if (i > 0) Divider()
+                ChoiceRow(name, null, now == tag, { (ctx as? android.app.Activity)?.let { Lang.set(it, tag) } })
+            }
+        }
         SectionLabel(t(R.string.sec_help))
         Group {
             if (Build.VERSION.SDK_INT >= 33) {
@@ -110,26 +119,40 @@ private fun addTile(ctx: Context) {
 
 /** Theme as two small pictures of itself, accent as dots. */
 @Composable
-private fun Look(s: Settings, onChange: (Settings) -> Unit) {
+internal fun Look(s: Settings, onChange: (Settings) -> Unit) {
     Group {
         Row(Modifier.padding(start = INSET, end = INSET, top = INSET), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             for ((id, name) in listOf("kelp" to R.string.theme_kelp, "rust" to R.string.theme_rust)) {
                 val p = THEMES.getValue(id)
                 val on = s.theme == id
+                val accent = Color(if (on && s.accent != 0L) s.accent else p.accent)
+                val shape = RoundedCornerShape(18.dp)
+                // a small picture of the home screen in that theme: the round button, the status, the tab bar
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(Color(p.deep)).border(2.dp, if (on) K.Kelp else K.Line, RoundedCornerShape(16.dp))
-                        .selectable(on, role = Role.RadioButton) { if (!on) onChange(s.copy(theme = id, accent = 0L)) }.padding(14.dp),
+                    Modifier.weight(1f).clip(shape).background(Color(p.deep)).border(2.dp, if (on) K.Kelp else Color(p.line), shape)
+                        .selectable(on, role = Role.RadioButton) { if (!on) onChange(s.copy(theme = id, accent = 0L)) },
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(Color(if (on && s.accent != 0L) s.accent else p.accent)))
-                        Spacer(Modifier.width(10.dp))
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Box(Modifier.size(width = 44.dp, height = 5.dp).clip(CircleShape).background(Color(p.text)))
-                            Box(Modifier.size(width = 28.dp, height = 5.dp).clip(CircleShape).background(Color(p.muted)))
+                    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.size(52.dp).border(3.dp, accent, CircleShape), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                                Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
+                            }
                         }
+                        Spacer(Modifier.height(12.dp))
+                        Box(Modifier.size(width = 56.dp, height = 6.dp).clip(CircleShape).background(Color(p.text)))
+                        Spacer(Modifier.height(6.dp))
+                        Box(Modifier.size(width = 36.dp, height = 5.dp).clip(CircleShape).background(Color(p.muted)))
                     }
-                    Spacer(Modifier.height(12.dp))
-                    BasicText(t(name), style = Type.Label.copy(color = Color(p.text)))
+                    Row(
+                        Modifier.fillMaxWidth().background(Color(p.surface)).padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        BasicText(t(name), style = Type.Body.copy(color = Color(p.text)), modifier = Modifier.weight(1f))
+                        Box(
+                            Modifier.size(22.dp).clip(CircleShape).background(if (on) K.Kelp else Color.Transparent).border(2.dp, if (on) K.Kelp else Color(p.line), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(Color(p.deep))) }
+                    }
                 }
             }
         }
@@ -268,8 +291,14 @@ fun AppsScreen(selected: Set<String>, onChange: (Set<String>) -> Unit, onBack: (
             .filter { query.isBlank() || it.label.contains(query.trim(), true) || it.pkg.contains(query.trim(), true) }
             .sortedBy { it.pkg !in pinned }
         if (visible.isEmpty()) return@Column Box(Modifier.padding(horizontal = SIDE)) { Note(t(R.string.nothing_found)) }
-        // one card made of many rows: only its ends are round
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = SIDE, end = SIDE, bottom = 24.dp)) {
+        // one card made of many rows: only its ends are round. The list itself is clipped round at the top,
+        // so a search that leaves the list scrolled never shows a square top edge.
+        val scroll = rememberLazyListState()
+        LaunchedEffect(query) { scroll.scrollToItem(0) }
+        LazyColumn(
+            Modifier.weight(1f).padding(horizontal = SIDE).clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)),
+            state = scroll, contentPadding = PaddingValues(bottom = 24.dp),
+        ) {
             itemsIndexed(visible, key = { _, a -> a.pkg }) { i, a ->
                 val on = a.pkg in selected
                 val top = if (i == 0) 20.dp else 0.dp

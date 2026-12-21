@@ -84,6 +84,8 @@
     <string name="u_gb">%.2f GB</string>
     <string name="no_answer">No answer</string>
     <string name="sec_look">Appearance</string>
+    <string name="language">Language</string>
+    <string name="lang_system">As on the phone</string>
     <string name="theme_kelp">Kelp</string>
     <string name="theme_rust">Rust</string>
     <string name="accent">Accent color</string>
@@ -134,7 +136,7 @@
     <string name="err_tls">the site’s secure connection failed</string>
     <string name="err_bad_link">the link is not valid</string>
     <string name="own_links">own links</string>
-    <string name="updated">updated %s</string>
+    <string name="updated">upd. %s</string>
     <string name="at_time">at %s</string>
     <string name="paste">Paste</string>
     <string name="clear">Clear</string>

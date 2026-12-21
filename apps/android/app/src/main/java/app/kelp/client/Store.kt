@@ -38,7 +38,7 @@ data class SubInfo(val used: Long = 0, val total: Long = 0, val expire: Long = 0
             val m = userinfo.orEmpty().split(";").associate { it.substringBefore("=").trim().lowercase() to (it.substringAfter("=", "").trim().toDoubleOrNull()?.toLong() ?: 0L) }
             val locked = runCatching { locked(JSONArray(String(Base64.decode(lockedHeader.orEmpty(), Base64.DEFAULT)))) }.getOrDefault(emptyList())
             // Only a Telegram link is ever opened from a subscription's answer.
-            val buy = buyHeader.orEmpty().takeIf { it.startsWith("https://t.me/") }.orEmpty()
+            val buy = buyHeader.orEmpty().takeIf { !BuildConfig.PLAY && it.startsWith("https://t.me/") }.orEmpty()
             return SubInfo((m["upload"] ?: 0) + (m["download"] ?: 0), m["total"] ?: 0, m["expire"] ?: 0, locked, buy)
         }
     }

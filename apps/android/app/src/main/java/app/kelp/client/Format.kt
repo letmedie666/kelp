@@ -37,6 +37,14 @@ fun moment(ms: Long): String =
     if (android.text.format.DateUtils.isToday(ms)) t(R.string.at_time, java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(ms)))
     else day(ms)
 
+/** Short, for a line that must fit: "14:30" today, "21 дек." on another day. */
+fun shortMoment(ms: Long): String {
+    val loc = KelpApp.ctx.resources.configuration.locales[0]
+    val d = java.util.Date(ms)
+    return if (android.text.format.DateUtils.isToday(ms)) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT, loc).format(d)
+    else java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(loc, "dMMM"), loc).format(d)
+}
+
 /** Why the plan does not work any more; null while it does. */
 fun planProblem(i: SubInfo): String? = when {
     i.expired -> t(R.string.plan_over, day(i.expire * 1000))

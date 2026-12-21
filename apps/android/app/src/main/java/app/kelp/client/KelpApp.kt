@@ -8,7 +8,7 @@ import android.os.Looper
 class KelpApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        ctx = applicationContext
+        ctx = Lang.wrap(applicationContext)
         revive()
     }
 
@@ -31,6 +31,30 @@ class KelpApp : Application() {
 
     companion object {
         lateinit var ctx: Context
+    }
+}
+
+/**
+ * The language picked in Settings: "" = the phone's, or a tag such as "en", "ru". Every context the
+ * app takes strings from is wrapped, so it works the same on every Android version.
+ */
+object Lang {
+    val ALL = listOf("en" to "English", "ru" to "Русский")
+
+    fun get(c: Context): String = c.getSharedPreferences("lang", Context.MODE_PRIVATE).getString("lang", "") ?: ""
+
+    fun wrap(c: Context): Context {
+        val tag = get(c).ifEmpty { return c }
+        val cfg = android.content.res.Configuration(c.resources.configuration)
+        cfg.setLocale(java.util.Locale.forLanguageTag(tag))
+        return c.createConfigurationContext(cfg)
+    }
+
+    fun set(a: android.app.Activity, tag: String) {
+        if (tag == get(a)) return
+        a.getSharedPreferences("lang", Context.MODE_PRIVATE).edit().putString("lang", tag).commit()
+        KelpApp.ctx = wrap(a.applicationContext)
+        a.recreate()
     }
 }
 

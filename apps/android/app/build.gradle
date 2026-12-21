@@ -17,6 +17,9 @@ android {
     compileSdk 36
 
     defaultConfig {
+        // Google Play build (-PkelpStore=play): no buy links and no "new version on the site", which
+        // Play's payments and update rules do not allow. The APK from the site keeps both.
+        buildConfigField 'boolean', 'PLAY', project.findProperty('kelpStore') == 'play' ? 'true' : 'false'
         applicationId 'app.kelp.client'
         minSdk 26
         targetSdk 36
@@ -53,6 +56,7 @@ android {
     }
     buildFeatures {
         compose true
+        buildConfig true
     }
     // One APK per CPU: the olcRTC engine is large, nobody needs all three.
     splits {

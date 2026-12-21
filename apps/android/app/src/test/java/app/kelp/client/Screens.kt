@@ -106,6 +106,8 @@ open class Screens {
     @Test fun dns() = shot("dns") { DnsScreen("1.1.1.1", {}, {}) }
     @Test fun dnsCustom() = shot("dns_custom") { DnsScreen("76.76.2.0", {}, {}) }
     @Test fun apps() = shot("apps") { AppsScreen(emptySet(), {}, {}, true) }
+    @Test fun look() = shot("look") { Look(Settings(), {}) }
+    @Test fun lookRust() = shot("look_rust") { Look(Settings(theme = "rust", accent = 0xFF5AA9E6), {}) }
     @Test fun log() = shot("log") { LogScreen(false, {}, {}, {}) }
 
     @Test fun rustHomeOn() {
