@@ -177,6 +177,10 @@ pub async fn serve(ib: InboundConfig, e: Arc<Engine>) -> io::Result<()> {
         }
         Ok(())
     });
+    #[cfg(not(target_os = "android"))]
+    if auto {
+        tasks.spawn(self_check());
+    }
     let e2 = e.clone();
     tasks.spawn(async move { Err(crate::health::watchdog(&e2.health, proxy).await) });
     let r = match tasks.join_next().await {
@@ -190,4 +194,37 @@ pub async fn serve(ib: InboundConfig, e: Arc<Engine>) -> io::Result<()> {
         log::error!("tun stopped: {err}");
     }
     r
+}
+
+/// After the routes are set: the system's own way out, its DNS first, then a connection, must go
+/// through the tunnel. Another VPN or a network filter on the computer can swallow what the routes
+/// send in; then the routes come off at once (the error ends [serve]) instead of leaving the computer
+/// without internet. Kelp's own sockets are not tied to the physical interface here, so they take
+/// the routes like any app.
+#[cfg(not(target_os = "android"))]
+async fn self_check() -> io::Result<()> {
+    use std::time::Duration;
+    const HOSTS: [&str; 3] = ["www.google.com:443", "cloudflare.com:443", "www.microsoft.com:443"];
+    let mut why = String::new();
+    for round in 0..4 {
+        tokio::time::sleep(Duration::from_millis(if round == 0 { 700 } else { 2_500 })).await;
+        for h in HOSTS {
+            let addrs = match tokio::time::timeout(Duration::from_secs(4), tokio::net::lookup_host(h)).await {
+                Ok(Ok(a)) => a.collect::<Vec<_>>(),
+                Ok(Err(e)) => { why = format!("dns {h}: {e}"); continue; }
+                Err(_) => { why = format!("dns {h}: timeout"); continue; }
+            };
+            let Some(a) = addrs.into_iter().find(|a| a.is_ipv4()) else { why = format!("dns {h}: no address"); continue };
+            match tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpStream::connect(a)).await {
+                Ok(Ok(_)) => {
+                    info!("tun self-check passed ({h})");
+                    return std::future::pending().await;
+                }
+                Ok(Err(e)) => why = format!("connect {a}: {e}"),
+                Err(_) => why = format!("connect {a}: timeout"),
+            }
+        }
+        log::warn!("tun self-check round {round}: {why}");
+    }
+    Err(io::Error::other(format!("[tun] traffic did not pass through the tunnel ({why}); routes removed")))
 }

@@ -26,13 +26,24 @@ jobs:
         run: cargo test -q -p kelp-core -p kelp-desktop
       - name: Build
         run: cargo build --release -p kelp-desktop
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - name: olcRTC engine
+        shell: bash
+        # pinned: the engine Kelp was tested with
+        run: |
+          git clone -q https://github.com/ghostlane-project/olcrtc.git olc
+          git -C olc checkout -q af62c02284588d5ab54bde6dd1eda9f4de66322a
+          (cd olc && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o ../olcrtc.exe ./cmd/olcrtc)
       - name: Package
         shell: bash
         run: |
           V=$(grep -m1 '^version' crates/desktop/Cargo.toml | cut -d'"' -f2)
           D=Kelp-$V-windows-x64
           mkdir -p $D/rules
-          cp target/release/Kelp.exe $D/
+          cp target/release/Kelp.exe olcrtc.exe $D/
           cp apps/android/app/src/main/assets/rules/geoip-ru.txt $D/rules/
           curl -sSLo wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
           echo "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  wintun.zip" | sha256sum -c

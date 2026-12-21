@@ -2,6 +2,7 @@
 //! Kelp for the desktop: Slint UI over kelp-core.
 mod autostart;
 mod instance;
+mod olc;
 mod state;
 mod sysproxy;
 
@@ -238,6 +239,8 @@ impl App {
             "timeout" => self.tr("The server does not answer. Check your internet or pick another server.", "Сервер не отвечает. Проверьте интернет или выберите другой сервер."),
             "refused" => self.tr("The server refused the connection. Pick another one.", "Сервер отказал в подключении. Выберите другой."),
             "certificate" => self.tr("The server's certificate is not valid. Pick another server.", "Сертификат сервера недействителен. Выберите другой сервер."),
+            "tun" => self.tr("Kelp could not pass traffic through the whole computer: another VPN or a network filter on this computer seems to stop it, so Kelp put everything back. Try the system proxy in Settings.", "Не получилось пустить трафик всего компьютера через VPN: похоже, его перехватывает другой VPN или сетевой фильтр на этом компьютере, поэтому Kelp всё вернул как было. Попробуйте системный прокси в настройках."),
+            "rtc" => self.tr("Could not get into the call room. The call service may be down right now: try again later or pick another server.", "Не получилось войти в комнату звонка. Возможно, сервис звонков сейчас не работает: попробуйте позже или выберите другой сервер."),
             "closed" | "tls" => self.tr("The connection was cut. This network may block the protocol: try another server.", "Соединение оборвалось. Возможно, сеть блокирует этот протокол: попробуйте другой сервер."),
             _ => return format!("{} {e}", self.tr("Could not connect:", "Не удалось подключиться:")),
         }
@@ -353,7 +356,7 @@ impl App {
                         .enumerate()
                         .map(|(i, sv)| {
                             let (ping, tone) = match pings.get(&sv.link) {
-                                None => (String::new(), 0),
+                                None | Some(-3) => (String::new(), 0),
                                 Some(-2) => ("…".to_string(), 0),
                                 Some(ms) if *ms < 0 => (me.tr("No answer", "Нет ответа").to_string(), 3),
                                 Some(ms) => (format!("{ms} {}", me.tr("ms", "мс")), if *ms < 300 { 1 } else if *ms < 800 { 2 } else { 3 }),
@@ -658,10 +661,34 @@ impl App {
         } else {
             serde_json::json!({"type": "mixed", "listen": format!("127.0.0.1:{port}")})
         };
+        // olcRTC: the engine joins the call room first; the core then talks to its local port.
+        let mut _call: Option<olc::Call> = None;
+        let outbound = if let Some(room) = olc::parse(&server.link) {
+            if s.mode == Mode::Tun {
+                // the engine's own connections to the call service would be caught by the routes
+                return Err(self.tr("olcRTC works with the system proxy for now: switch to it in Settings.", "olcRTC пока работает только через системный прокси: переключите его в настройках.").into());
+            }
+            let cancel = Arc::new(AtomicBool::new(false));
+            let c2 = cancel.clone();
+            let mut join = tokio::task::spawn_blocking(move || olc::join(&room, Duration::from_secs(60), &|| c2.load(Relaxed)));
+            let c = tokio::select! {
+                r = &mut join => r.map_err(|e| e.to_string())?.map_err(|e| self.explain(&e))?,
+                _ = &mut stop => {
+                    cancel.store(true, Relaxed);
+                    let _ = join.await;
+                    return Ok(());
+                }
+            };
+            let ob = serde_json::json!({"tag": "proxy", "type": "socks", "server": "127.0.0.1", "port": c.port, "username": c.user, "password": c.pass});
+            _call = Some(c);
+            ob
+        } else {
+            serde_json::json!({"tag": "proxy", "link": server.link})
+        };
         let cfg_json = serde_json::json!({
             "log_level": "info",
             "inbounds": [inbound],
-            "outbounds": [{"tag": "proxy", "link": server.link}],
+            "outbounds": [outbound],
             // System proxy mode sees only names: looking each up on the provider's DNS (to check the
             // Russian IP list) would show every site to the provider, and a stub answer for a blocked
             // site would send it direct. Names decide by domain rules only.
@@ -962,9 +989,12 @@ impl App {
                 v
             };
             {
+                let on = matches!(*me.state.lock().unwrap(), VState::On(_));
+                let live = me.live.lock().unwrap().clone().filter(|_| on).map(|l| l.link);
                 let mut p = me.pings.lock().unwrap();
                 for l in &links {
-                    p.insert(l.clone(), -2);
+                    // a call room cannot be tried without joining it: no spinner for what never answers
+                    p.insert(l.clone(), if olc::parse(l).is_some() && live.as_deref() != Some(l.as_str()) { -3 } else { -2 });
                 }
             }
             me.refresh();
@@ -992,6 +1022,7 @@ impl App {
         let live = self.live.lock().unwrap().clone().filter(|l| on && l.link == link);
         let d = match live {
             Some(l) => l.rt.spawn(async move { kelp_core::tools::ping_test(&l.via).await.ok() }).await.ok().flatten(),
+            None if olc::parse(link).is_some() => return -3,
             None => match kelp_core::tools::outbound_from_link(link) {
                 Ok(ob) => kelp_core::tools::ping_test(&ob).await.ok(),
                 Err(_) => None,
@@ -1273,6 +1304,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // A previous crash may have left the system proxy pointing at us.
     sysproxy::restore();
     kelp_core::logger::init("info");
+    kelp_core::logger::set_file(&state::dir().join("kelp.log"));
     let ru = system_is_russian();
     // Russian IP list next to the state file (shipped beside the program, or in the macOS bundle's Resources).
     if let Some(exe_dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {

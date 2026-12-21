@@ -236,6 +236,14 @@ pub fn servers(p: &Profile) -> Vec<Server> {
     p.links
         .iter()
         .filter_map(|l| {
+            if let Some(r) = crate::olc::parse(l) {
+                // only where the engine was shipped with Kelp
+                return crate::olc::available().then(|| Server {
+                    link: l.clone(),
+                    name: if r.label.trim().is_empty() { "olcRTC".into() } else { r.label.clone() },
+                    protocol: format!("olcRTC · {}", crate::olc::provider_name(&r.provider)),
+                });
+            }
             let o = kelp_core::link::parse(l).ok()?;
             let name = if o.tag.trim().is_empty() { format!("{}:{}", o.server, o.port) } else { o.tag.clone() };
             Some(Server { link: l.clone(), name, protocol: protocol_of(&o) })
@@ -269,7 +277,7 @@ fn protocol_of(o: &kelp_core::config::OutboundConfig) -> String {
     parts.join(" ")
 }
 
-const SCHEMES: &[&str] = &["vless://", "trojan://", "ss://", "hysteria2://", "hy2://", "wireguard://", "wg://"];
+const SCHEMES: &[&str] = &["vless://", "trojan://", "ss://", "hysteria2://", "hy2://", "wireguard://", "wg://", "olcrtc://"];
 
 /// Raw text or (URL-safe) base64 subscription body -> supported links.
 pub fn parse_links(text: &str) -> Vec<String> {
