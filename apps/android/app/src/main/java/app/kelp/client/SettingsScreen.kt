@@ -118,46 +118,16 @@ private fun addTile(ctx: Context) {
     }
 }
 
-/** Theme as two small pictures of itself, accent as dots. */
+/** Theme: one row, a tap switches it. Accent: dots under it. */
 @Composable
 internal fun Look(s: Settings, onChange: (Settings) -> Unit) {
     Group {
-        Row(Modifier.padding(start = INSET, end = INSET, top = INSET), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            for ((id, name) in listOf("kelp" to R.string.theme_kelp, "rust" to R.string.theme_rust)) {
-                val p = THEMES.getValue(id)
-                val on = s.theme == id
-                val accent = Color(if (on && s.accent != 0L) s.accent else p.accent)
-                val shape = RoundedCornerShape(18.dp)
-                // a small picture of the home screen in that theme: the round button, the status, the tab bar
-                Column(
-                    Modifier.weight(1f).clip(shape).background(Color(p.deep)).border(2.dp, if (on) K.Kelp else Color(p.line), shape)
-                        .selectable(on, role = Role.RadioButton) { if (!on) onChange(s.copy(theme = id, accent = 0L)) },
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(52.dp).border(3.dp, accent, CircleShape), contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(30.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
-                                Box(Modifier.size(10.dp).clip(CircleShape).background(accent))
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        Box(Modifier.size(width = 56.dp, height = 6.dp).clip(CircleShape).background(Color(p.text)))
-                        Spacer(Modifier.height(6.dp))
-                        Box(Modifier.size(width = 36.dp, height = 5.dp).clip(CircleShape).background(Color(p.muted)))
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().background(Color(p.surface)).padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        BasicText(t(name), style = Type.Body.copy(color = Color(p.text)), modifier = Modifier.weight(1f))
-                        Box(
-                            Modifier.size(22.dp).clip(CircleShape).background(if (on) K.Kelp else Color.Transparent).border(2.dp, if (on) K.Kelp else Color(p.line), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) { if (on) Box(Modifier.size(8.dp).clip(CircleShape).background(Color(p.deep))) }
-                    }
-                }
-            }
+        LinkRow(t(R.string.theme), if (s.theme == "rust") t(R.string.theme_rust) else t(R.string.theme_kelp)) {
+            onChange(s.copy(theme = if (s.theme == "rust") "kelp" else "rust", accent = 0L))
         }
-        Spacer(Modifier.height(16.dp))
+        Divider()
+        BasicText(t(R.string.accent), style = Type.Body, modifier = Modifier.padding(start = INSET, end = INSET, top = 14.dp))
+        Spacer(Modifier.height(8.dp))
         val own = THEMES.getValue(if (s.theme in THEMES) s.theme else "kelp").accent
         val now = if (s.accent == 0L) own else s.accent
         Row(Modifier.fillMaxWidth().padding(start = INSET - 6.dp, end = INSET - 6.dp, bottom = INSET - 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {

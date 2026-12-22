@@ -88,6 +88,7 @@
     <string name="lang_system">Как на телефоне</string>
     <string name="theme_kelp">Kelp</string>
     <string name="theme_rust">Rust</string>
+    <string name="theme">Тема</string>
     <string name="accent">Цвет акцента</string>
     <string name="verbose">Подробный журнал</string>
     <string name="verbose_hint">Каждое соединение и его маршрут</string>

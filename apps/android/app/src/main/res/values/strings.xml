@@ -88,6 +88,7 @@
     <string name="lang_system">As on the phone</string>
     <string name="theme_kelp">Kelp</string>
     <string name="theme_rust">Rust</string>
+    <string name="theme">Theme</string>
     <string name="accent">Accent color</string>
     <string name="verbose">Detailed log</string>
     <string name="verbose_hint">Every connection and its route</string>
