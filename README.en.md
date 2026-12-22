@@ -20,10 +20,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screens/home.png" width="23%" alt="Home">
-  <img src="docs/screens/servers.png" width="23%" alt="Profiles">
-  <img src="docs/screens/plan.png" width="23%" alt="Traffic left">
-  <img src="docs/screens/settings.png" width="23%" alt="Settings">
+  <img src="docs/screens/home-082.png" width="23%" alt="Home">
+  <img src="docs/screens/servers-082.png" width="23%" alt="Profiles">
+  <img src="docs/screens/plan-082.png" width="23%" alt="Traffic left">
+  <img src="docs/screens/settings-082.png" width="23%" alt="Settings">
 </p>
 
 Kelp has its own core instead of wrapping xray or sing-box: protocols, REALITY, TUN and routing are implemented in Rust (tokio, rustls, quinn, smoltcp, boringtun). The interface follows the system language, English or Russian.

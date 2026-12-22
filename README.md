@@ -28,10 +28,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/screens/home.png" width="23%" alt="Главный экран">
-  <img src="docs/screens/servers.png" width="23%" alt="Профили">
-  <img src="docs/screens/plan.png" width="23%" alt="Остаток трафика">
-  <img src="docs/screens/settings.png" width="23%" alt="Настройки">
+  <img src="docs/screens/home-082.png" width="23%" alt="Главный экран">
+  <img src="docs/screens/servers-082.png" width="23%" alt="Профили">
+  <img src="docs/screens/plan-082.png" width="23%" alt="Остаток трафика">
+  <img src="docs/screens/settings-082.png" width="23%" alt="Настройки">
 </p>
 
 ## Скачать
