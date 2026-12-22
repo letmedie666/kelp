@@ -32,12 +32,12 @@ Kelp has its own core instead of wrapping xray or sing-box: protocols, REALITY, 
 
 | Platform | File | Requirements |
 |---|---|---|
-| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.0/kelp-0.8.0-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.0/kelp-0.8.0-armv7.apk) | Android 8+ |
-| Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.8.0/Kelp-0.3.0-windows-x64.zip) | Windows 10, 11 |
-| macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.8.0/Kelp-0.3.0-macos.zip) | macOS 11+, Apple silicon and Intel |
-| Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.8.0/Kelp-0.3.0-linux-x64.tar.gz) | glibc 2.35+ |
+| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-armv7.apk) | Android 8+ |
+| Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-windows-x64.zip) | Windows 10, 11 |
+| macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-macos.zip) | macOS 11+, Apple silicon and Intel |
+| Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-linux-x64.tar.gz) | glibc 2.35+ |
 
-Checksums: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.8.0/sha256.txt).
+Checksums: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.8.1/sha256.txt).
 
 ## Features
 
@@ -62,13 +62,13 @@ To add a provider, open Profiles, press "+" and paste the subscription link. Pla
 | Hysteria 2 | Salamander, pinSHA256, port hopping (`mport`) |
 | WireGuard | userspace, no driver · pre-shared key, reserved (WARP) |
 | SOCKS5 | TCP and UDP · username and password |
-| olcRTC | Android only |
+| olcRTC | Android; Windows with the system proxy |
 
 ## FAQ
 
 **macOS will not open the app.** The build is not signed by Apple. On first launch, go to System Settings → Privacy & Security → Open Anyway.
 
-**Whole-computer mode does not start.** TUN needs admin rights. On Windows Kelp asks for them itself, on macOS and Linux start it with `sudo`. The system proxy works without them.
+**Whole-computer mode does not start.** TUN needs admin rights. On Windows Kelp asks for them itself, on macOS and Linux start it with `sudo`. The system proxy works without them. If traffic does not pass through the tunnel (another VPN in the way, say), Kelp puts everything back by itself; details in `%APPDATA%\Kelp\kelp.log`.
 
 **On Linux, sites do not go through the VPN in proxy mode.** Kelp sets the system proxy by itself only in GNOME and KDE. Elsewhere, point your browser or system at SOCKS5 or HTTP `127.0.0.1:2080`. The address is shown at the bottom of the settings screen.
 
@@ -76,7 +76,7 @@ To add a provider, open Profiles, press "+" and paste the subscription link. Pla
 
 ```sh
 cargo test -p kelp-core                  # core tests
-./build-android.sh 0.8.0                 # arm64 and armv7 APKs into dist/
+./build-android.sh 0.8.1                 # arm64 and armv7 APKs into dist/
 cargo build --release -p kelp-desktop    # desktop app
 ```
 

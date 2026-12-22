@@ -38,12 +38,12 @@
 
 | Платформа | Файл | Требования |
 |---|---|---|
-| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.0/kelp-0.8.0-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.0/kelp-0.8.0-armv7.apk) | Android 8+ |
-| Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.8.0/Kelp-0.3.0-windows-x64.zip) | Windows 10, 11 |
-| macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.8.0/Kelp-0.3.0-macos.zip) | macOS 11+, Apple silicon и Intel |
-| Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.8.0/Kelp-0.3.0-linux-x64.tar.gz) | glibc 2.35+ |
+| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-armv7.apk) | Android 8+ |
+| Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-windows-x64.zip) | Windows 10, 11 |
+| macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-macos.zip) | macOS 11+, Apple silicon и Intel |
+| Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-linux-x64.tar.gz) | glibc 2.35+ |
 
-Контрольные суммы: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.8.0/sha256.txt).
+Контрольные суммы: [sha256.txt](https://github.com/letmedie666/kelp/releases/download/v0.8.1/sha256.txt).
 
 ## Возможности
 
@@ -68,13 +68,13 @@
 | Hysteria 2 | Salamander, pinSHA256, смена портов (`mport`) |
 | WireGuard | без драйвера, внутри приложения · pre-shared key, reserved (WARP) |
 | SOCKS5 | TCP и UDP · логин и пароль |
-| olcRTC | только Android |
+| olcRTC | Android; Windows через системный прокси |
 
 ## Вопросы
 
 **macOS не даёт открыть приложение.** Сборка не подписана Apple. При первом запуске откройте её через «Системные настройки» → «Конфиденциальность и безопасность» → «Всё равно открыть».
 
-**Режим «весь компьютер» не включается.** TUN требует прав администратора. На Windows Kelp попросит их сам, на macOS и Linux запустите его через `sudo`. Без них работает системный прокси.
+**Режим «весь компьютер» не включается.** TUN требует прав администратора. На Windows Kelp попросит их сам, на macOS и Linux запустите его через `sudo`. Без них работает системный прокси. Если трафик через туннель не проходит (например, мешает другой VPN), Kelp сам вернёт всё как было; подробности в `%APPDATA%\Kelp\kelp.log`.
 
 **На Linux сайты не идут через VPN в режиме прокси.** Kelp сам настраивает прокси только в GNOME и KDE. В других окружениях укажите в браузере или системе SOCKS5 или HTTP `127.0.0.1:2080`. Адрес показан внизу экрана настроек.
 
@@ -82,7 +82,7 @@
 
 ```sh
 cargo test -p kelp-core                  # тесты ядра
-./build-android.sh 0.8.0                 # APK arm64 и armv7 в dist/
+./build-android.sh 0.8.1                 # APK arm64 и armv7 в dist/
 cargo build --release -p kelp-desktop    # программа для компьютера
 ```
 
