@@ -38,7 +38,7 @@
 
 | Платформа | Файл | Требования |
 |---|---|---|
-| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-armv7.apk) | Android 8+ |
+| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.2/kelp-0.8.2-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.2/kelp-0.8.2-armv7.apk) | Android 8+ |
 | Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-windows-x64.zip) | Windows 10, 11 |
 | macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-macos.zip) | macOS 11+, Apple silicon и Intel |
 | Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-linux-x64.tar.gz) | glibc 2.35+ |
@@ -82,7 +82,7 @@
 
 ```sh
 cargo test -p kelp-core                  # тесты ядра
-./build-android.sh 0.8.1                 # APK arm64 и armv7 в dist/
+./build-android.sh 0.8.2                 # APK arm64 и armv7 в dist/
 cargo build --release -p kelp-desktop    # программа для компьютера
 ```
 

@@ -32,7 +32,7 @@ Kelp has its own core instead of wrapping xray or sing-box: protocols, REALITY, 
 
 | Platform | File | Requirements |
 |---|---|---|
-| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.1/kelp-0.8.1-armv7.apk) | Android 8+ |
+| Android | [arm64](https://github.com/letmedie666/kelp/releases/download/v0.8.2/kelp-0.8.2-arm64.apk) · [armv7](https://github.com/letmedie666/kelp/releases/download/v0.8.2/kelp-0.8.2-armv7.apk) | Android 8+ |
 | Windows | [x64 zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-windows-x64.zip) | Windows 10, 11 |
 | macOS | [universal zip](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-macos.zip) | macOS 11+, Apple silicon and Intel |
 | Linux | [x64 tar.gz](https://github.com/letmedie666/kelp/releases/download/v0.8.1/Kelp-0.4.0-linux-x64.tar.gz) | glibc 2.35+ |
@@ -76,7 +76,7 @@ To add a provider, open Profiles, press "+" and paste the subscription link. Pla
 
 ```sh
 cargo test -p kelp-core                  # core tests
-./build-android.sh 0.8.1                 # arm64 and armv7 APKs into dist/
+./build-android.sh 0.8.2                 # arm64 and armv7 APKs into dist/
 cargo build --release -p kelp-desktop    # desktop app
 ```
 
