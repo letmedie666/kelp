@@ -145,6 +145,11 @@
     <string name="tile_hint">Включать VPN, не открывая Kelp</string>
     <string name="update_ready">Вышел Kelp %s</string>
     <string name="update_hint">Скачать с сайта</string>
+    <string name="update_tap">Нажмите, чтобы обновить</string>
+    <string name="update_downloading">Скачиваю… %d%%</string>
+    <string name="update_install">Скачано: нажмите, чтобы установить</string>
+    <string name="update_allow">Разрешите Kelp устанавливать обновления, потом нажмите ещё раз</string>
+    <string name="update_failed">Не скачалось. Нажмите, чтобы попробовать снова</string>
     <string name="alert_channel">Отключения VPN</string>
     <string name="alert_title">VPN отключился</string>
     <string name="alert_again">Подключить снова</string>

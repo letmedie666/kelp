@@ -206,7 +206,9 @@ class Store(private val ctx: Context) {
             val c = dial(SITE + "version.json")
             try {
                 val o = JSONObject(c.inputStream.bufferedReader().readText()).getJSONObject("android")
-                p.edit().putLong("update_checked", now).putLong("update_code", o.getLong("code")).putString("update_name", o.getString("name")).apply()
+                val apk = Updater.pick(o.optJSONObject("apk"))
+                p.edit().putLong("update_checked", now).putLong("update_code", o.getLong("code")).putString("update_name", o.getString("name"))
+                    .putString("update_url", apk?.first).putString("update_sha", apk?.second).apply()
             } finally {
                 c.disconnect()
             }
@@ -215,6 +217,13 @@ class Store(private val ctx: Context) {
 
     /** The version waiting on the site, if it is newer than this one. */
     fun update(): String? = p.getString("update_name", null)?.takeIf { p.getLong("update_code", 0L) > appVersion(ctx).second }
+
+    /** The new version's APK for this phone: (url, sha256), when the site gave one. */
+    fun updateApk(): Pair<String, String>? {
+        val url = p.getString("update_url", null) ?: return null
+        val sha = p.getString("update_sha", null) ?: return null
+        return url to sha
+    }
 
     /** The server to connect to: the picked one, or the first there is. */
     fun server(): Server? = profiles().let { l -> l.resolve(pick)?.second ?: l.firstNotNullOfOrNull { it.servers.firstOrNull() } }

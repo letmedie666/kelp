@@ -145,6 +145,11 @@
     <string name="tile_hint">Turn the VPN on without opening Kelp</string>
     <string name="update_ready">Kelp %s is out</string>
     <string name="update_hint">Download it from the site</string>
+    <string name="update_tap">Tap to update</string>
+    <string name="update_downloading">Downloading… %d%%</string>
+    <string name="update_install">Downloaded: tap to install</string>
+    <string name="update_allow">Allow Kelp to install updates, then tap again</string>
+    <string name="update_failed">Download failed. Tap to try again</string>
     <string name="alert_channel">VPN turned off</string>
     <string name="alert_title">The VPN has turned off</string>
     <string name="alert_again">Connect again</string>

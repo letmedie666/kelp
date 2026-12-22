@@ -370,7 +370,7 @@ private fun App(store: Store, deepLink: MutableState<String?>, resumed: IntState
                     Tab.Settings -> SettingsScreen(
                         settings, { applySettings(it) },
                         onDns = { open(Sub.Dns) }, onApps = { bypassBefore = settings.bypassApps; open(Sub.Apps) }, onLog = { open(Sub.Log) },
-                        version = Store.appVersion(context).first, update = update,
+                        version = Store.appVersion(context).first, update = update, apk = if (update != null) store.updateApk() else null,
                     )
                 }
             }

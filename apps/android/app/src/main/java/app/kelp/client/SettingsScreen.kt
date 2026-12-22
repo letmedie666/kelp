@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 const val SITE = "https://cdn.osmiumvps.com/app/"
@@ -59,11 +60,11 @@ fun dnsPresets() = listOf(
 fun dnsLabel(ip: String) = dnsPresets().firstOrNull { it.first == ip }?.second?.substringBefore(',') ?: ip
 
 @Composable
-fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onDns: () -> Unit, onApps: () -> Unit, onLog: () -> Unit, version: String, update: String? = null) {
+fun SettingsScreen(s: Settings, onChange: (Settings) -> Unit, onDns: () -> Unit, onApps: () -> Unit, onLog: () -> Unit, version: String, update: String? = null, apk: Pair<String, String>? = null) {
     val ctx = LocalContext.current
     Page(t(R.string.settings)) {
         if (update != null) {
-            Group(Modifier.padding(bottom = 24.dp)) { LinkRow(t(R.string.update_ready, update), hint = t(R.string.update_hint), color = K.Kelp) { openUrl(ctx, SITE) } }
+            Group(Modifier.padding(bottom = 24.dp)) { UpdateRow(update, apk) }
         }
         SectionLabel(t(R.string.sec_routing), first = true)
         Group {
@@ -356,4 +357,40 @@ fun LogScreen(verbose: Boolean, onVerbose: (Boolean) -> Unit, onBack: () -> Unit
             }
         }
     }
+}
+
+
+/** The new version: one tap downloads it, checks it and opens Android's install window. */
+@Composable
+private fun UpdateRow(name: String, apk: Pair<String, String>?) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // null: not started; 0..100: downloading; -1: failed
+    var progress by remember { mutableStateOf<Int?>(null) }
+    var file by remember { mutableStateOf<java.io.File?>(null) }
+    fun go() {
+        if (apk == null) return openUrl(ctx, SITE)
+        file?.let { f ->
+            if (!Updater.allowed(ctx)) Updater.askPermission(ctx) else Updater.install(ctx, f)
+            return
+        }
+        if (progress != null && progress!! >= 0) return
+        progress = 0
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { Updater.download(ctx, apk.first, apk.second) { p -> progress = p } } }
+            r.onSuccess { f ->
+                file = f
+                progress = null
+                if (!Updater.allowed(ctx)) Updater.askPermission(ctx) else Updater.install(ctx, f)
+            }.onFailure { progress = -1 }
+        }
+    }
+    val hint = when {
+        apk == null -> t(R.string.update_hint)
+        file != null -> if (Updater.allowed(ctx)) t(R.string.update_install) else t(R.string.update_allow)
+        progress == -1 -> t(R.string.update_failed)
+        progress != null -> t(R.string.update_downloading, progress!!)
+        else -> t(R.string.update_tap)
+    }
+    LinkRow(t(R.string.update_ready, name), hint = hint, color = K.Kelp, onClick = ::go)
 }
